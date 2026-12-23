@@ -120,10 +120,11 @@ export function explore(q) {
   const cid = q.get('ciudad') || now().city?.id || S.cities[0]?.id, cat = q.get('tipo'), all = S.places.filter(p => p.city_id === cid), l = all.filter(p => !cat || p.category === cat), link = (a, b) => `#/explorar?ciudad=${a}${b ? '&tipo=' + encodeURIComponent(b) : ''}`;
   return html`${head('EXPLORAR', '', false, add('new-place', 'Agregar un lugar'))}<div class="pad"><div class="pills">${S.cities.map(c => html`<a href="${link(c.id)}" aria-current="${String(c.id === cid)}">${c.short}</a>`)}</div>
   <button class="btn wide" data-act="nearby" data-city="${cid}">${icon('compass')} ¿Qué hacemos ahora?</button><div id="nearby"></div>
-  ${has('mapa') && all.some(p => p.lat != null) ? html`<div id="map" data-city="${cid}" role="region" aria-label="Mapa de lugares"></div>` : ''}
-  ${all.length ? html`<div class="pills">${[null, ...new Set(all.map(p => p.category))].map(x => html`<a href="${link(cid, x)}" aria-current="${String((cat || null) === x)}">${x || 'Todo'}</a>`)}</div>` : ''}
-  ${l.length ? l.map(placeRow) : empty('Todavía no hay lugares acá', 'Sumá el primero con el botón +.')}</div>`;
+  ${has('mapa') && all.some(p => p.lat != null) ? html`<div id="map" data-city="${cid}" data-cat="${cat || ''}" role="region" aria-label="Mapa de lugares"></div>` : ''}
+  ${all.length ? html`<div class="pills">${[null, ...new Set(all.map(p => p.category))].map(x => html`<a href="${link(cid, x)}" data-cat="${x || ''}" aria-current="${String((cat || null) === x)}">${x || 'Todo'}</a>`)}</div>` : ''}
+  <div id="places">${placeList(l)}</div></div>`;
 }
+export const placeList = l => l.length ? l.map(placeRow) : empty('Todavía no hay lugares acá', 'Sumá el primero con el botón +.');
 export const placeRow = (p, extra) => { const v = S.place_votes.filter(x => x.place_id === p.id), mine = v.some(x => x.user_id === me().user_id); return html`<div class="place"><a href="#/lugar/${p.id}">${pic(p.photo_path)}<span><small class="lime">${p.category}</small><b>${p.name}</b><small>${typeof extra === 'string' ? extra : p.note || ''}</small><small class="who">${v.map(x => person(x.user_id)?.initials).filter(Boolean).join(' · ')}</small></span></a><button class="round ${mine ? 'on' : ''}" data-act="vote" data-id="${p.id}" aria-pressed="${String(mine)}" aria-label="Quiero ir a ${p.name}">${icon('star')}</button></div>`; };
 export function placePage(id) {
   const p = S.places.find(x => x.id === id); if (!p) return gone(); const c = city(p.city_id), v = S.place_votes.filter(x => x.place_id === id).map(x => person(x.user_id)?.display_name).filter(Boolean), mine = p.created_by === me().user_id || admin();
@@ -158,7 +159,7 @@ export function more(state) {
   ${has('juegos') ? html`${item('misiones', 'check', 'Side Quests', 'Misiones opcionales')}${item('pintas', 'star', settings().pints || 'Registro voluntario', 'Sin metas ni ganadores')}` : ''}
   ${has('bitacora') ? item('bitacora', 'cam', 'Bitácora', 'Fotos, anécdotas y descubrimientos') : ''}
   ${pays() && has('presupuesto') ? item('presupuesto', 'lock', 'Presupuesto', 'Privado') : ''}${admin() ? item('admin', 'grid', 'Administración', 'Personas, funciones y conciliación') : ''}
-  <button class="btn ghost wide" data-act="logout">Cerrar sesión</button>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}</p>` : ''}<p class="credit" id="ver"></p></div>`;
+  <button class="btn ghost wide" data-act="logout">Cerrar sesión</button>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}</p>` : ''}</div>`;
 }
 export const guide = kind => S.guides.filter(g => g.kind === kind);
 export function countries() { return html`${head('PAÍSES')}<div class="pad">${guide('pais').map(g => html`<details><summary>${g.title}</summary><dl>${Object.entries(g.body).filter(([k]) => !['cc', 'tz'].includes(k)).map(([k, v]) => fact(k, v))}${g.body.tz ? fact('Diferencia con Argentina', (h => h === 0 ? 'Misma hora' : `${h > 0 ? '+' : ''}${h} h durante el viaje`)(tzdiff(g.body.tz))) : ''}</dl><p class="credit">${g.checked_on ? `Revisado el ${D.dayMonth(g.checked_on)} ${g.checked_on.slice(0, 4)}. ` : ''}${/^https:/.test(g.source || '') ? html`<a href="${g.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</p></details>`)}</div>`; }

@@ -5,7 +5,7 @@ before(async () => { await start(); b = await chromium.launch(); const p = await
 after(async () => { await b.close(); server.closeAllConnections(); server.close(); await pool.end(); });
 async function open(who, when = '2040-01-01T15:00:00Z', opt = {}) {
   const c = await b.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ...opt }), p = await c.newPage(); p.setDefaultTimeout(8000); p.errs = []; p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) p.errs.push(m.text()); });
-  await p.route(/open-meteo|er-api|openstreetmap/, r => r.request().url().includes('er-api') ? r.fulfill({ json: { result: 'success', time_last_update_unix: 2208988800, rates: { EUR: 0.9, GBP: 0.8, CHF: 0.85, ARS: 1500 } } }) : r.request().url().includes('meteo') ? r.fulfill({ json: { current: { temperature_2m: 16.6, weather_code: 2 }, daily: { time: ['2040-03-03', '2040-03-04'], temperature_2m_max: [19, 18], temperature_2m_min: [11, 10] } } }) : r.abort());
+  await p.route(/open-meteo|er-api|openfreemap/, r => r.request().url().includes('er-api') ? r.fulfill({ json: { result: 'success', time_last_update_unix: 2208988800, rates: { EUR: 0.9, GBP: 0.8, CHF: 0.85, ARS: 1500 } } }) : r.request().url().includes('meteo') ? r.fulfill({ json: { current: { temperature_2m: 16.6, weather_code: 2 }, daily: { time: ['2040-03-03', '2040-03-04'], temperature_2m_max: [19, 18], temperature_2m_min: [11, 10] } } }) : r.abort());
   await p.clock.install({ time: new Date(when) }); await p.goto(U); if (who) { await p.fill('#email', who + '@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); } return p;
 }
 const go = async (p, h) => { await p.evaluate(x => { location.hash = x; }, h); await p.clock.runFor(900); await p.waitForTimeout(250); };
@@ -68,15 +68,31 @@ test('texto al doble y pantalla angosta sin desborde', async () => {
   const p = await open('admin', '2040-03-03T08:00:00Z', { viewport: { width: 320, height: 640 } }); await p.waitForSelector('.tl'); await p.addStyleTag({ content: 'html{font-size:200%}' });
   for (const h of ['#/inicio', '#/viaje', '#/evento/20000000-0000-4000-8000-000000000001', '#/docs', '#/mas/presupuesto', '#/mas/admin']) { await go(p, h); assert.deepEqual(await p.evaluate(() => document.documentElement.scrollWidth > 320 ? [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > 321 && !e.closest('.rail,.pills')).map(e => e.tagName + '.' + e.className).slice(0, 6) : []), [], h); } await p.context().close();
 });
-test('conversor en dos líneas, mapa ampliable y contador de descarga', async () => {
+test('conversor en dos líneas y contador de descarga', async () => {
   const p = await open('admin'); await p.waitForSelector('#tabs:not([hidden])');
   await go(p, '#/mas/cambio'); const [amt, from, to] = await Promise.all(['#amt', '#from', '#to'].map(s => p.locator(s).boundingBox()));
   assert.ok(from.y > amt.y + amt.height); assert.equal(from.y, to.y); assert.equal(amt.height, from.height); assert.equal(from.height, to.height);
   await p.selectOption('#from', 'GBP'); assert.match(await text(p), /ARS/); assert.match(await text(p), /el que convierte no se divierte/); await p.screenshot({ path: shots + '/conversor.png' });
-  await go(p, '#/explorar'); const small = await p.locator('#map').boundingBox(); assert.ok(small.height >= 320);
-  await p.click('[aria-label="Ampliar el mapa"]'); const big = await p.locator('#map').boundingBox(); assert.deepEqual([big.x, big.y, big.width, big.height], [0, 0, 393, 852]); await p.screenshot({ path: shots + '/mapa-grande.png' });
-  await p.click('[aria-label="Achicar el mapa"]'); assert.equal((await p.locator('#map').boundingBox()).height, small.height); await p.screenshot({ path: shots + '/mapa.png' });
   await go(p, '#/mas/offline'); await p.evaluate(() => { window.seen = []; new MutationObserver(() => { const t = document.querySelector('#dl')?.textContent; if (t) window.seen.push(t); }).observe(document.querySelector('#main'), { childList: true, subtree: true, characterData: true }); });
   await p.click('[data-act="download"]'); await p.waitForFunction(() => window.seen.some(t => /Descargando: \d+ de \d+/.test(t))); await p.waitForFunction(() => !document.querySelector('[data-act="download"]').disabled);
   await p.screenshot({ path: shots + '/descarga.png' }); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('explorar: mapa chico que se amplía, y filtros que no mueven la pantalla ni reinician el mapa', async () => {
+  await pool.query(`insert into places(city_id,category,name,lat,lng) values('uno','Museo','Museo de prueba',51.51,-0.12)`);
+  const p = await open('admin'); await p.waitForSelector('#tabs:not([hidden])'); await go(p, '#/explorar'); await p.waitForSelector('#map .pin');
+  const small = await p.locator('#map').boundingBox(); assert.ok(small.height <= 250); const all = await p.locator('#map .pin').count(); assert.ok(all >= 2);
+  await p.evaluate(() => { document.querySelector('#map').marca = 1; window.scrollTo(0, 120); }); const y = await p.evaluate(() => scrollY);
+  await p.click('a[data-cat="Museo"]'); await p.waitForFunction(n => document.querySelectorAll('#map .pin').length < n, all);
+  assert.equal(await p.evaluate(() => scrollY), y); assert.equal(await p.evaluate(() => document.querySelector('#map').marca), 1);
+  assert.deepEqual(await p.locator('#places .place b').allInnerTexts(), ['Museo de prueba']); assert.match(p.url(), /tipo=Museo/);
+  await p.evaluate(() => window.scrollTo(0, 0)); await p.click('[aria-label="Ampliar el mapa"]'); const big = await p.locator('#map').boundingBox(); assert.deepEqual([big.x, big.y, big.width, big.height], [0, 0, 393, 852]);
+  await p.click('#map .pin'); await p.click('.pin-card a:has-text("Ver detalles")'); await p.waitForFunction(() => /Horarios sin verificar/.test(document.querySelector('#main').innerText)); assert.equal(await p.evaluate(() => document.body.classList.contains('map-open')), false);
+  await p.goBack(); await p.waitForSelector('#map .pin'); await p.click('[aria-label="Ampliar el mapa"]'); await p.click('[aria-label="Cerrar el mapa"]'); assert.equal((await p.locator('#map').boundingBox()).height, small.height);
+  assert.deepEqual(p.errs, []); await p.context().close(); await pool.query(`delete from places where name='Museo de prueba'`);
+});
+test('la versión se ve al pie de cada pantalla', async () => {
+  const p = await open('family'); await p.waitForSelector('#tabs:not([hidden])'); const v = fs.readFileSync('js/config.js', 'utf8').match(/VERSION = '([^']+)'/)[1];
+  assert.equal(fs.readFileSync('sw.js', 'utf8').match(/portal-([\d.]+)'/)[1], v);
+  for (const h of ['#/inicio', '#/viaje', '#/explorar', '#/docs', '#/mas']) { await go(p, h); assert.equal(await p.innerText('.ver'), 'Versión ' + v); }
+  assert.deepEqual(p.errs, []); await p.context().close();
 });
