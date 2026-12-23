@@ -5,7 +5,7 @@ const rpc = async (f: string, body: unknown) => {
   if (!r.ok) throw new Error(`${f}: ${r.status}`);
   const t = await r.text(); return t ? JSON.parse(t) : null;
 };
-const TYPES: [string, string, number[]][] = [['application/pdf', 'pdf', [0x25, 0x50, 0x44, 0x46]], ['image/jpeg', 'jpg', [0xff, 0xd8, 0xff]], ['image/png', 'png', [0x89, 0x50, 0x4e, 0x47]]];
+const TYPES: [string, string, number[]][] = [['application/pdf', 'pdf', [0x25, 0x50, 0x44, 0x46]], ['image/jpeg', 'jpg', [0xff, 0xd8, 0xff]], ['image/png', 'png', [0x89, 0x50, 0x4e, 0x47]], ['audio/mpeg', 'mp3', [0x49, 0x44, 0x33]]];
 const HOSTS = /^([a-z0-9-]+\.dl\.dropboxusercontent\.com|upload\.wikimedia\.org)$/, MAX = 15 * 1024 * 1024;
 Deno.serve(async (req) => {
   const secret = req.headers.get('x-cron-secret') ?? '', { id } = await req.json().catch(() => ({}));
@@ -19,7 +19,8 @@ Deno.serve(async (req) => {
     if (!r.ok) throw new Error(`El enlace respondió ${r.status}`);
     if (+(r.headers.get('content-length') ?? 0) > MAX) throw new Error('El archivo supera 15 MB');
     const data = new Uint8Array(await r.arrayBuffer()), type = TYPES.find(([, , m]) => m.every((x, i) => data[i] === x));
-    if (!type || (job.kind === 'foto' && type[1] === 'pdf')) throw new Error(job.kind === 'foto' ? 'La foto tiene que ser JPG o PNG' : 'Solo se admiten PDF, JPG y PNG');
+    const music = type?.[1] === 'mp3', solo = job.kind === 'foto' && job.data.scope === 'solo';
+    if (!type || (music && !solo) || (job.kind === 'foto' && type[1] === 'pdf')) throw new Error(job.kind === 'foto' ? 'Tiene que ser JPG o PNG. El audio, MP3 y solo privado' : 'Solo se admiten PDF, JPG y PNG');
     if (data.length > MAX) throw new Error('El archivo supera 15 MB');
     const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(x => x.toString(16).padStart(2, '0')).join('');
     if (!(await done(sha))?.seguir) return new Response('Listo');

@@ -190,3 +190,12 @@ test('trenes: se consultan cerca de la salida, con tope, avisan los cambios y re
   await assert.rejects(pool.query(`select * from rail_claim('mal','{uk}')`), { code: '42501' }); for (const f of [`rail_claim('${s}','{uk}')`, `rail_probe('${s}','uk')`, `rail_ready('uk')`, `rail_save('${s}','${T}','{}','x')`]) await denied(as(ids.admin, `select ${f}`));
   await pool.query('delete from events where id=$1', [T]);
 });
+
+test('presentaciones: solo las lee quien administra y el código no abre nada', async () => {
+  await pool.query(`insert into stage(id,data) values('x','{"titulo":"Privada"}')`); await pool.query(`insert into private.stage_keys values(encode(sha256('llave'),'hex'),'x')`);
+  assert.equal((await as(ids.admin, 'select 1 from stage')).rowCount, 1); for (const u of [ids.budget, ids.family, ids.later, ids.outsider]) assert.equal((await as(u, 'select 1 from stage')).rowCount, 0); await denied(as(null, 'select 1 from stage'));
+  await denied(as(ids.admin, `update stage set started_at=now()`)); await denied(as(ids.admin, 'select 1 from private.stage_keys')); await denied(as(ids.family, `select stage_arm('x',true)`)); await denied(as(null, `select stage_arm('x',true)`));
+  const call = async k => (await as(null, 'select stage_signal($1) v', [k], { keep: true })).rows[0].v; assert.equal(await call('llave'), false);
+  await as(ids.admin, `select stage_arm('x',true)`, [], { keep: true }); assert.deepEqual([await call('otra'), await call('llave'), await call('llave')], [false, true, true]); await as(ids.admin, `select stage_arm('x',false)`, [], { keep: true }); assert.equal(await call('llave'), false);
+  await pool.query('delete from private.stage_keys'); await pool.query('delete from stage');
+});
