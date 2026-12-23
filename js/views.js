@@ -5,6 +5,7 @@ import { S, me, settings } from './store.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
+const tickets = () => L.withoutCopies(S.documents);
 export const has = n => L.feature(me(), settings(), n);
 export const admin = () => me()?.role === 'admin';
 export const pays = () => L.money(me()?.role);
@@ -92,7 +93,7 @@ const fact = (k, v) => v ? html`<div class="kv"><dt>${k}</dt><dd>${v}</dd></div>
 const sync = r => r._local ? html`<p class="dim">Guardado en este teléfono, pendiente de enviar.</p>` : admin() && r.sync_state === 'pendiente' ? html`<p class="dim">Pendiente de conciliar con el documento maestro.</p>` : '';
 export function eventPage(id) {
   const e = S.events.find(x => x.id === id); if (!e) return gone();
-  const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = S.documents.filter(x => x.event_id === e.id), c = city(e.city_id);
+  const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = tickets().filter(x => x.event_id === e.id), c = city(e.city_id);
   const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null;
   return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   <section class="hero low">${pic(d.foto || c?.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
@@ -134,7 +135,7 @@ export function placePage(id) {
 // ---------- Documentos ----------
 export function docs(q) {
   const f = { ciudad: q.get('ciudad'), tipo: q.get('tipo'), pasajero: q.get('pasajero'), evento: q.get('evento') }, KIND = { pasaje: 'Pasajes', reserva: 'Reservas', entrada: 'Entradas', recibo: 'Comprobantes', asistencia: 'Asistencia', otro: 'Otros' };
-  const l = S.documents.filter(d => (!f.ciudad || d.city_id === f.ciudad) && (!f.tipo || d.kind === f.tipo) && (!f.pasajero || d.passenger === f.pasajero) && (!f.evento || d.event_id === f.evento));
+  const l = (admin() ? S.documents : tickets()).filter(d => (!f.ciudad || d.city_id === f.ciudad) && (!f.tipo || d.kind === f.tipo) && (!f.pasajero || d.passenger === f.pasajero) && (!f.evento || d.event_id === f.evento));
   const sel = (n, label, opts) => html`<label class="sel"><span class="vh">${label}</span><select data-filter="${n}"><option value="">${label}</option>${opts.map(([v, t]) => html`<option value="${v}" ${v === f[n] ? raw('selected') : ''}>${t}</option>`)}</select></label>`, uniq = k => [...new Set(S.documents.map(d => d[k]).filter(Boolean))];
   return html`${head('DOCS', '', false, add(admin() ? 'upload-docs' : 'new-receipt', admin() ? 'Subir documentos' : 'Agregar un comprobante'))}<div class="pad"><div class="filters">${sel('ciudad', 'Ciudad', S.cities.filter(c => uniq('city_id').includes(c.id)).map(c => [c.id, c.name]))}${sel('tipo', 'Tipo', uniq('kind').map(k => [k, KIND[k]]))}${sel('pasajero', 'Pasajero', uniq('passenger').map(p => [p, p]))}</div>
   ${f.evento ? html`<p class="dim">${S.events.find(e => e.id === f.evento)?.title} · <a href="#/docs">ver todos</a></p>` : ''}
@@ -142,10 +143,10 @@ export function docs(q) {
 }
 export function docPage(id) {
   const d = S.documents.find(x => x.id === id); if (!d) return gone();
-  const others = d.event_id ? S.documents.filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
+  const others = d.event_id ? (d.has_prices ? tickets() : S.documents.filter(x => !x.has_prices)).filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
   return html`${head(d.kind.toUpperCase(), d.passenger || '', true, admin() ? html`<button class="round" data-act="edit-doc" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<div class="pad"><p class="lead">${d.title}</p>
   ${others.length > 1 ? html`<div class="pills">${others.map(o => html`<a href="#/doc/${o.id}" data-replace aria-current="${String(o.id === id)}">${o.passenger}</a>`)}</div>` : ''}
-  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} Guardar original</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
+  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} ${d.source === L.COPY ? 'Guardar copia' : 'Guardar original'}</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
 }
 
 // ---------- Más ----------
