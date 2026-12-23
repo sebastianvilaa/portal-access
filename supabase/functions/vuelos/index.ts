@@ -30,7 +30,8 @@ Deno.serve(async (req) => {
   // Prueba manual desde la base, con el mismo secreto: muestra qué entiende la app de un vuelo cualquiera. No guarda nada.
   const test = await req.json().catch(() => ({}));
   if (test.probar) {
-    try { if (!await rpc('flight_secret', { p_secret: secret })) throw 0; } catch { return reply({ error: 'No autorizado' }, 401); }
+    let ok; try { ok = await rpc('flight_probe', { p_secret: secret }); } catch { return reply({ error: 'No autorizado' }, 401); }
+    if (!ok) return reply({ error: 'Se alcanzó el tope de consultas' });
     const b = await ask(key, test.probar.code); if (b.error) return reply({ error: b.error });
     await rpc('flight_ready', {}); return reply({ filas: b.data.length, crudo: b.data.slice(0, 2), leido: test.probar.code ? parse(b, test.probar) : null });
   }

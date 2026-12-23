@@ -38,8 +38,26 @@ test('estado de vuelos: toma el tramo del día, conserva la hora local y marca d
   const { parse, url } = await import('../supabase/functions/vuelos/aviationstack.js'), { flightView } = await import('../js/logic.js');
   const leg = (d, h, x = {}) => ({ flight_status: 'scheduled', flight: { iata: 'XX123' }, departure: { scheduled: `${d}T${h}:00+00:00`, estimated: `${d}T09:25:00+00:00`, delay: 25, terminal: '4S', gate: null }, arrival: { scheduled: `${d}T18:00:00+00:00`, baggage: 7 }, ...x });
   const f = { code: 'XX123', day: '2040-03-02', starts: '09:00' }, r = parse({ data: [leg('2040-03-01', '09:00'), leg('2040-03-02', '09:00')] }, f);
-  assert.deepEqual(r.dep, { scheduled: '2040-03-02T09:00', estimated: '2040-03-02T09:25', actual: null, delay: 25, terminal: '4S', gate: null }); assert.equal(r.arr.belt, '7');
+  assert.deepEqual(r.dep, { iata: null, scheduled: '2040-03-02T09:00', estimated: '2040-03-02T09:25', actual: null, delay: 25, terminal: '4S', gate: null }); assert.equal(r.arr.belt, '7');
   assert.equal(parse({ data: [leg('2040-03-01', '09:00')] }, f), null); assert.equal(parse({ error: {} }, f), null); assert.equal(parse({ data: [leg('2040-03-02', '09:00', { flight: { iata: 'YY1' } })] }, f), null);
   assert.match(url('k', 'XX123'), /^https:.*flight_iata=XX123/);
   const v = flightView({ data: r, checked_at: '2040-03-02T08:00Z' }, new Date('2040-03-02T12:00Z')); assert.deepEqual([v.label, v.dep.time, v.dep.was, v.arr.was, v.old], ['Demorado 25 min', '09:25', '09:00', null, true]);
+});
+
+test('trenes: cada red se lee igual, con andén, demora y cancelación, y nunca otro tren', async () => {
+  const { REDES } = await import('../supabase/functions/trenes/redes.js'), { flightView } = await import('../js/logic.js');
+  const uk = { red: 'uk', desde: 'AAA', hasta: 'BBB', day: '2040-07-02', starts: '10:41', tz: 'Europe/London', at: '2040-07-02T09:41:00Z' };
+  const board = (etd, x = {}) => JSON.stringify({ generatedAt: '2040-07-02T08:41:00Z', trainServices: [{ std: '10:11', etd: 'Cancelled' }, { std: '10:41', etd, platform: '4', subsequentCallingPoints: [{ callingPoint: [{ crs: 'BBB', st: '13:04', et: 'On time' }] }], ...x }] });
+  const req = REDES.uk.pedir(uk, 'clave', new Date('2040-07-02T08:41:00Z')); assert.match(req.url, /DepBoardWithDetails\/AAA\?.*filterCrs=BBB.*timeOffset=40&timeWindow=60/); assert.doesNotMatch(req.url, /clave/);
+  let r = REDES.uk.leer(board('10:55'), uk); assert.deepEqual([r.status, r.dep.estimated, r.dep.delay, r.dep.platform, r.arr.scheduled], ['scheduled', '2040-07-02T10:55', 14, '4', '2040-07-02T13:04']);
+  assert.equal(flightView({ data: r, checked_at: '2040-07-02T08:41:00Z' }, new Date('2040-07-02T08:45:00Z'), true).label, 'Demorado 14 min'); assert.equal(REDES.uk.leer(board('Cancelled'), uk).status, 'cancelled'); assert.equal(REDES.uk.leer(board('Delayed'), uk).unknown, true);
+  assert.equal(REDES.uk.leer(board('On time'), { ...uk, starts: '11:41' }), null); assert.equal(REDES.uk.leer(board('On time'), { ...uk, day: '2040-07-03' }), null);
+  const ch = { red: 'ch', desde: '8500001', hasta: 'Destino', day: '2040-07-02', starts: '23:50', tz: 'Europe/Zurich', at: '2040-07-02T21:50:00Z' };
+  const ev = (to, cancelled = '') => `<ojp:StopEvent><ThisCall><CallAtStop><siri:StopPointRef>8500001</siri:StopPointRef><PlannedQuay><Text xml:lang="de">2</Text></PlannedQuay><EstimatedQuay><Text>5</Text></EstimatedQuay><ServiceDeparture><TimetabledTime>2040-07-02T21:50:00Z</TimetabledTime><EstimatedTime>2040-07-02T21:58:00Z</EstimatedTime></ServiceDeparture></CallAtStop></ThisCall><OnwardCall><CallAtStop><StopPointName><Text>${to}</Text></StopPointName><ServiceArrival><TimetabledTime>2040-07-02T22:20:00Z</TimetabledTime></ServiceArrival></CallAtStop></OnwardCall><Service>${cancelled}</Service></ojp:StopEvent>`;
+  assert.match(REDES.ch.pedir(ch, 'k', new Date('2040-07-02T20:00:00Z')).body, /<siri:StopPointRef>8500001<[\s\S]*<DepArrTime>2040-07-02T21:49:00/); r = REDES.ch.leer(ev('Otro') + ev('Destino Ost'), ch); assert.deepEqual([r.dep.platform, r.dep.delay, r.dep.estimated, r.arr.scheduled], ['5', 8, '2040-07-02T23:58', '2040-07-03T00:20']);
+  assert.equal(REDES.ch.leer(ev('Destino', '<Cancelled>true</Cancelled>'), ch).status, 'cancelled'); assert.equal(REDES.ch.leer(ev('Otro'), ch), null);
+  const fr = { red: 'fr', desde: 'Origen', hasta: 'Destino', numero: '123', day: '2040-07-02', starts: '11:24', tz: 'Europe/Paris', at: '2040-07-02T09:24:00Z' }, st = (n, d, a) => ({ stop_point: { name: n }, departure_time: d, arrival_time: a });
+  const vj = (day, effect, stops) => JSON.stringify({ vehicle_journeys: [{ id: 'v', trip: { id: 't' }, disruptions: [{ id: 'd' }], stop_times: [st('Orígen Ville', '112400'), st('Destino', null, '141500')] }], disruptions: [{ id: 'd', severity: { effect }, application_periods: [{ begin: `${day}T000000`, end: `${day}T235959` }], impacted_objects: [{ pt_object: { trip: { id: 't' } }, impacted_stops: stops }] }] });
+  const late = [{ ...st('Origen Ville'), departure_status: 'delayed', amended_departure_time: '113900' }, { ...st('Destino'), amended_arrival_time: '142500' }];
+  r = REDES.fr.leer(vj('20400702', 'SIGNIFICANT_DELAYS', late), fr); assert.deepEqual([r.dep.delay, r.arr.estimated, r.status], [15, '2040-07-02T14:25', 'scheduled']); assert.equal(REDES.fr.leer(vj('20400701', 'NO_SERVICE', late), fr).dep.delay, 0); assert.equal(REDES.fr.leer(vj('20400702', 'NO_SERVICE', []), fr).status, 'cancelled'); assert.equal(REDES.fr.leer(JSON.stringify({ vehicle_journeys: [] }), fr), null);
 });

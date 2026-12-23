@@ -78,9 +78,10 @@ export function docGroups(docs, events, cities) {
 // ---------- Estado de vuelos ----------
 const FLIGHT = { scheduled: 'Programado', active: 'En vuelo', landed: 'Aterrizó', cancelled: 'Cancelado', diverted: 'Desviado', incident: 'Con novedades' };
 /** Las horas llegan como hora local de cada aeropuerto. "was" es la programada, si cambió. */
-export function flightView(f, now = new Date()) {
+/** Lo que se muestra de un vuelo o de un tren. */
+export function flightView(f, now = new Date(), train = false) {
   const d = f.data, hour = t => t?.slice(11, 16) || null;
-  const side = p => { const t = p?.actual || p?.estimated || p?.scheduled; return { time: hour(t), was: p?.scheduled && t !== p.scheduled ? hour(p.scheduled) : null, real: !!p?.actual, terminal: p?.terminal, gate: p?.gate, belt: p?.belt }; };
-  const late = d.dep?.delay >= 10 && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
-  return { label: late ? `Demorado ${d.dep.delay} min` : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late ? 'late' : '', dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > 3 * 36e5 };
+  const side = p => { const t = p?.actual || p?.estimated || p?.scheduled; return { time: hour(t), was: p?.scheduled && t !== p.scheduled ? hour(p.scheduled) : null, real: !!p?.actual, terminal: p?.terminal, gate: p?.gate, belt: p?.belt, platform: p?.platform }; };
+  const late = d.dep?.delay >= (train ? 3 : 15) && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
+  return { label: d.unknown ? 'Demorado, sin hora' : late ? `Demorado ${d.dep.delay} min` : train && d.status === 'scheduled' ? 'En horario' : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late || d.unknown ? 'late' : '', dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > (train ? 0.5 : 3) * 36e5 };
 }

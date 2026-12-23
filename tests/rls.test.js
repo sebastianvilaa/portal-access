@@ -127,6 +127,10 @@ test('estado de vuelos: consulta solo cuando toca, respeta el tope y avisa cambi
   assert.deepEqual([await claim(), await claim()], [1, 0]);
   await pool.query('delete from private.flight_polls'); await pool.query('insert into private.flight_polls(event_id) select null from generate_series(1,90)');
   assert.equal(await claim(), 0); assert.equal((await as(ids.admin, 'select flight_test() v')).rows[0].v, false);
+  await pool.query('delete from private.flight_polls'); for (let i = 0; i < 9; i++) assert.equal((await pool.query('select flight_probe($1) v', [s])).rows[0].v, i < 8); // las pruebas tienen su propio tope
+  await assert.rejects(pool.query(`select flight_probe('mal')`), { code: '42501' }); await denied(as(ids.admin, `select flight_probe('${s}')`));
+  const route = async (d, v) => (await pool.query('select private.same_route($1,$2) v', [d, v])).rows[0].v, eze = { desde: 'Uno (AAA)', hasta: 'Dos (BBB), terminal 2' };
+  assert.deepEqual([await route(eze, { dep: { iata: 'AAA' }, arr: { iata: 'BBB' } }), await route(eze, { dep: { iata: 'AAA' }, arr: { iata: 'CCC' } }), await route({}, { dep: { iata: 'AAA' } }), await route(eze, {})], [true, false, true, true]);
   const { day, starts } = (await pool.query('select day,starts from events where id=$1', [V])).rows[0], save = async d => (await pool.query('select flight_save($1,$2,$3,$4) v', [s, V, d, 'Fuente'])).rows[0].v;
   const base = { status: 'scheduled', dep: { scheduled: `${day}T${starts}`, terminal: '1' }, arr: {} };
   assert.equal(await save(base), null); assert.equal(await save(base), null);
@@ -172,4 +176,17 @@ test('archivos por enlace temporal: origen limitado, un solo uso, sin repetidos 
   assert.deepEqual([await count(ids.family, 'documents', `id='${r.result.id}'`), await count(ids.budget, 'documents', `id='${r.result.id}'`)], [0, 1]);
   const k = await go(url, d); await claim(k); assert.equal((await done(k, 'a'.repeat(64))).seguir, false); assert.equal((await job(k)).state, 'repetido');
   const q = await go(url, { nombre: 'uno-9', scope: 'family' }, 'foto'); await claim(q); await done(q, 'e'.repeat(64)); await done(q, 'e'.repeat(64), { path: 'media/family/uno-9.jpg' }); assert.equal((await job(q)).result.path, 'media/family/uno-9.jpg');
+});
+
+test('trenes: se consultan cerca de la salida, con tope, avisan los cambios y respetan quién los ve', async () => {
+  const s = (await pool.query('select cron_secret from private.push_config')).rows[0].cron_secret, T = '20000000-0000-4000-8000-0000000000aa', due = async t => (await pool.query('select event_id from private.rail_due($1)', [t])).rowCount;
+  await pool.query(`insert into events(id,scope,kind,title,status,day,starts,tz,end_day,ends,end_tz,details) values($1,'solo','tren','A → B','confirmado','2040-07-02','10:41','Europe/London',null,'13:04',null,'{"tren":{"red":"uk","desde":"AAA","hasta":"BBB"}}')`, [T]);
+  assert.deepEqual([await due('2040-07-01T10:00Z'), await due('2040-07-02T07:00Z'), await due('2040-07-02T08:00Z'), await due('2040-07-02T10:00Z')], [0, 0, 1, 0]);
+  await pool.query(`update events set details=jsonb_set(details,'{tren,red}','"fr"')`); assert.equal(await due('2040-07-01T10:00Z'), 1); await pool.query(`update events set details=jsonb_set(details,'{tren,red}','"uk"') where id=$1`, [T]);
+  const save = async (d, id = T) => (await pool.query('select rail_save($1,$2,$3,$4) v', [s, id, d, 'Fuente'])).rows[0].v, dep = (estimated, platform, x = {}) => ({ status: 'scheduled', dep: { scheduled: '2040-07-02T10:41', estimated, platform }, ...x });
+  assert.equal(await save(dep('2040-07-02T10:41', null)), null); assert.equal(await save(dep('2040-07-02T10:41', '4')), 'Andén 4'); assert.equal(await save(dep('2040-07-02T10:55', '5')), 'Sale 10:55 · Andén 5'); assert.equal(await save(dep('2040-07-02T10:55', '5')), null); assert.equal(await save(dep(null, '5', { status: 'cancelled' })), 'Figura cancelado');
+  const mine = `flight_status where event_id='${T}'`; assert.deepEqual([(await as(ids.admin, `select 1 from ${mine}`)).rowCount, (await as(ids.family, `select 1 from ${mine}`)).rowCount], [1, 0]); assert.equal((await pool.query(`select count(*)::int n from reminders where event_id=$1 and scope='solo'`, [T])).rows[0].n, 3);
+  await pool.query(`insert into private.rail_polls(red) select 'uk' from generate_series(1,59)`); assert.deepEqual([(await pool.query(`select rail_probe($1,'uk') v`, [s])).rows[0].v, (await pool.query(`select rail_probe($1,'uk') v`, [s])).rows[0].v, (await pool.query(`select rail_probe($1,'ch') v`, [s])).rows[0].v], [true, false, true]);
+  await assert.rejects(pool.query(`select * from rail_claim('mal','{uk}')`), { code: '42501' }); for (const f of [`rail_claim('${s}','{uk}')`, `rail_probe('${s}','uk')`, `rail_ready('uk')`, `rail_save('${s}','${T}','{}','x')`]) await denied(as(ids.admin, `select ${f}`));
+  await pool.query('delete from events where id=$1', [T]);
 });
