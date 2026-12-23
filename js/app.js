@@ -64,11 +64,18 @@ function pickCategory(a) {
 }
 function hydrate() {
   main.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
+  const g = $('.slides', main); if (g) slidesOf(g);
   const w = $('[data-wx]', main); if (w) weather(w);
   const m = $('#map', main); if (m) drawMap(m);
   const d = $('#pdf', main); if (d) openDoc(d);
   if ($('#amt', main)) fx();
   const n = $('[data-count]', main); if (n && !matchMedia('(prefers-reduced-motion: reduce)').matches && !hydrate.done) { hydrate.done = true; const to = +n.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 700); n.textContent = Math.round(to + (1 - k) ** 3 * Math.min(40, to)); if (k < 1 && n.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+}
+/** Marca la foto visible y su nombre mientras se desliza. */
+function slidesOf(g) {
+  const dots = [...main.querySelectorAll('.dots i')], cap = $('.cap', main); if (!dots.length) return;
+  g.querySelectorAll('img[data-src]').forEach(i => { seen.unobserve(i); show(i); });
+  g.addEventListener('scroll', () => { const n = Math.min(dots.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth))); if (dots[n].classList.contains('on')) return; dots.forEach((d, i) => d.classList.toggle('on', i === n)); cap.textContent = dots[n].dataset.t; }, { passive: true });
 }
 let ticking = false;
 addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
@@ -193,7 +200,7 @@ const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
   back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
-  update: checkUpdate,
+  update: checkUpdate, fact: () => { sessionStorage.setItem('dato', +(sessionStorage.getItem('dato') || 0) + 1); render(true); },
   vote: async b => { const m = { place_id: b.id, user_id: me().user_id }, on = S.place_votes.some(v => v.place_id === m.place_id && v.user_id === m.user_id); const p = change(on ? { op: 'delete', table: 'place_votes', match: m } : { op: 'insert', table: 'place_votes', row: m }); render(true); await p; render(true); },
   mission: async b => { const j = S.journal.find(x => x.mission_id === b.id && x.user_id === me().user_id); if (!j) return F.memory('mision', { mission_id: b.id, city_id: find('missions', b.id).city_id || here() }); if (await ask('¿Desmarcar la misión?', 'También se borra su foto de la bitácora.', 'Desmarcar')) A.drop({ t: 'journal', id: j.id }); },
   del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },

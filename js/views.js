@@ -34,7 +34,7 @@ export function home() {
   return p.city ? cityView(p.city, p.day, true) : cityView(S.cities[0], p.day, true);
 }
 function before(p) {
-  const first = S.cities[0], rest = S.cities.slice(1), facts = S.guides.filter(g => g.kind === 'curiosidad'), f = facts[p.days % (facts.length || 1)];
+  const first = S.cities[0], rest = S.cities.slice(1), facts = S.guides.filter(g => g.kind === 'curiosidad'), f = facts[(p.days + +(sessionStorage.getItem('dato') || 0)) % (facts.length || 1)], fc = city(f?.body.ciudad);
   const prep = S.guides.filter(g => g.kind === 'preparativo'), due = prep.filter(g => g.body.dias >= p.days), upcoming = prep.filter(g => g.body.dias < p.days).sort((a, b) => b.body.dias - a.body.dias)[0];
   const nights = D.daysBetween(first.arrives, first.departs);
   return html`<section class="cover">${pic(settings().hero || first.hero_path || first.cover_path, 'par')}<div class="shade"></div>
@@ -43,19 +43,23 @@ function before(p) {
       <div class="start">${icon('plane', 'ring')}<span>INICIO DEL VIAJE<b>${D.dayMonth(p.start)} ${p.start.slice(0, 4)}</b></span></div></div></section>
   <a class="first" href="#/ciudad/${first.id}"><span><small>PRIMER DESTINO</small><strong>${dot(first.name.toUpperCase())}</strong><small class="dates">${D.range(first.arrives, first.departs)} &nbsp;·&nbsp; ${nights} NOCHES</small></span>${icon('arrow', 'ring big')}</a>
   <div class="rail" tabindex="0" aria-label="Destinos">${rest.map(c => html`<a class="card" href="#/ciudad/${c.id}">${pic(c.cover_path)}<span><strong>${c.short}</strong><small>${D.range(c.arrives, c.departs)}</small></span></a>`)}</div>
-  <div class="pad">${f ? html`<section class="fact"><small>MIENTRAS TANTO</small><p>${f.body.texto}</p>${f.source ? html`<a href="${f.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</section>` : ''}
-    ${due.length || upcoming ? html`<section><h2 class="h">PREPARATIVOS</h2>${due.map(g => html`<div class="line"><i class="pt"></i><span><b>${g.title}</b><small>${g.body.detalle || ''}</small></span></div>`)}${upcoming ? html`<p class="dim">Próximo hito, a ${upcoming.body.dias} días: ${upcoming.title}</p>` : ''}</section>` : ''}
-    ${has('explorar') ? html`<section><h2 class="h">¿QUÉ QUEREMOS VER?</h2><p class="dim">${S.place_votes.length ? `Ya hay ${S.place_votes.length} ${S.place_votes.length === 1 ? 'voto' : 'votos'} de la familia.` : 'Todavía nadie votó lugares.'}</p><a class="btn ghost" href="#/explorar">Elegir lugares ${icon('arrow')}</a></section>` : ''}</div>`;
+  <div class="pad">${f ? html`<section class="fact"><small>¿SABÍAS QUE…?${fc ? ` · ${fc.name.toUpperCase()}` : ''}</small><p>${f.body.texto}</p><div>${facts.length > 1 ? html`<button class="link" data-act="fact">Otra curiosidad</button>` : ''}${fc ? html`<a href="#/ciudad/${fc.id}">Conocer ${fc.name}</a>` : ''}${f.source ? html`<a href="${f.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</div></section>` : ''}
+    ${due.length || upcoming ? html`<section><h2 class="h">PREPARATIVOS</h2>${due.map(g => html`<div class="line"><i class="pt"></i><span><b>${g.title}</b><small>${g.body.detalle || ''}</small></span></div>`)}${upcoming ? html`<p class="dim">Próximo hito, a ${upcoming.body.dias} días: ${upcoming.title}</p>` : ''}</section>` : ''}</div>`;
 }
+/** País o región debajo de la ciudad. Se omite si repite el nombre (Luxemburgo). */
+const land = c => c.country === c.name ? '' : c.country;
+const photos = c => c.editorial?.photos?.length ? c.editorial.photos : [{ path: c.hero_path || c.cover_path, credit: c.credit }].filter(p => p.path);
+/** Fotos de la ciudad: se deslizan hacia el costado. */
+const gallery = c => { const l = photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
 const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
 function cityView(c, day, live) {
   const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
   const show = !live ? 'todo' : tab, d = show === 'manana' ? D.addDays(day, 1) : day, list = S.events.filter(e => e.day === d).sort(L.byTime);
   const nx = live && !forced() ? L.nextEvent(S.events) : null, first = list.find(e => e.status !== 'libre' && e.status !== 'cancelado');
   const lodge = S.lodgings.filter(l => l.status !== 'cancelado' && (live ? l.checkin_date <= d && l.checkout_date >= d && (l.city_id === c.id || show === 'manana') : l.city_id === c.id));
-  return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
-    : head(c.name.toUpperCase(), `${D.range(c.arrives, c.departs)} · ${D.daysBetween(c.arrives, c.departs)} NOCHES`)}
-  <section class="hero">${pic(c.hero_path || c.cover_path, 'par')}<div class="shade"></div><div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${c.country}</b>`}<span>${c.name}, ${c.country}</span></div>${wx(c)}</section>
+  return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${land(c) ? `${land(c)} · ` : ''}${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
+    : head(c.name.toUpperCase(), land(c))}
+  <section class="hero">${gallery(c)}<div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${D.range(c.arrives, c.departs)}</b><small>${D.daysBetween(c.arrives, c.departs)} NOCHES</small>`}<span class="cap">${photos(c)[0]?.title || ''}</span></div>${wx(c)}</section>
   <div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
     ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
@@ -68,7 +72,7 @@ function story(c) {
   const g = S.guides.find(x => x.kind === 'pais' && (x.body.cc || '') === c.country_code);
   return html`${e.lead ? html`<p class="lead">${e.lead}</p>` : ''}${sec.map(([k, t]) => e[k] ? html`<section><h2 class="h">${t}</h2><p>${e[k]}</p></section>` : '')}
     ${e.highlights?.length ? html`<section><h2 class="h">DESTACADOS</h2>${e.highlights.map(h => html`<a class="line" href="${gmap(h + ', ' + c.name)}" target="_blank" rel="noopener">${icon('pin', 'lime')}<span><b>${h}</b></span>${icon('next')}</a>`)}</section>` : ''}
-    <div class="row">${g ? html`<a class="btn ghost" href="#/mas/paises">Datos prácticos</a>` : ''}<a class="btn ghost" href="#/explorar?ciudad=${c.id}">Lugares guardados</a></div>${c.credit ? html`<p class="credit">Foto: ${c.credit}</p>` : ''}`;
+    <div class="row">${g ? html`<a class="btn ghost" href="#/mas/paises">Datos prácticos</a>` : ''}<a class="btn ghost" href="#/explorar?ciudad=${c.id}">Lugares guardados</a></div>${photos(c).some(p => p.credit) ? html`<p class="credit">${photos(c).length > 1 ? 'Fotos' : 'Foto'}: ${photos(c).filter(p => p.credit).map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''}`;
 }
 const where = e => e.place ? html`<small>${icon('pin')} ${e.place}</small>` : e.description ? html`<small>${e.description.slice(0, 90)}</small>` : '';
 const line = l => html`<ol class="tl">${l.map(e => html`<li class="${e.status}"><time>${e.starts || e.part || '—'}</time><i></i><a href="#/evento/${e.id}"><span><b>${e.title}</b>${where(e)}${e.previous ? html`<small class="changed">Horario modificado · antes ${e.previous.starts}</small>` : ''}${['confirmado', 'libre'].includes(e.status) ? '' : chip(e.status)}</span>${icon('next')}</a></li>`)}</ol>`;

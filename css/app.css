@@ -53,7 +53,7 @@ h1,h2,p,dl,dd,ol{margin:0;padding:0}ol{list-style:none}small{font-size:.875rem}
 .card .pic,.stop .pic{position:absolute;inset:0;width:100%;height:100%}
 .card span{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:11px;background:linear-gradient(#1110 25%,#111e)}
 .card strong{font:400 1.8125rem/1 var(--big)}.card small{font:600 1rem/1.3 var(--mid);letter-spacing:.02em}
-.fact{border-left:3px solid var(--lime);padding:2px 0 2px 16px;font-size:1.125rem}.fact>small{font:600 .875rem var(--mid);letter-spacing:.08em;color:var(--lime)}.fact a{font-size:.875rem;color:var(--dim)}
+.fact{border-left:3px solid var(--lime);padding:2px 0 2px 16px;font-size:1.125rem}.fact>small{font:600 .875rem var(--mid);letter-spacing:.08em;color:var(--lime)}.fact div{display:flex;flex-wrap:wrap;gap:0 20px;margin-bottom:-8px}.fact a,.fact .link{font-size:.9375rem;color:var(--dim);min-height:44px;padding:12px 0;line-height:20px}
 
 .top::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top);background:var(--ink);z-index:4}
 .top{display:grid;grid-template-columns:minmax(46px,auto) minmax(0,1fr) minmax(46px,auto);align-items:center;gap:6px;padding:calc(max(14px,min(30px,env(safe-area-inset-top)*.6)) + env(safe-area-inset-top)) calc(var(--side) - 8px) 14px;text-align:center}
@@ -65,6 +65,9 @@ h1,h2,p,dl,dd,ol{margin:0;padding:0}ol{list-style:none}small{font-size:.875rem}
 .hero .shade{background:linear-gradient(180deg,#1113 0,#1110 30%,#111b 78%,var(--ink) 100%),linear-gradient(90deg,#1119,#1110 65%)}
 .when{position:absolute;left:var(--side);bottom:12px;max-width:72%}
 .when b{display:block;font:400 2.625rem/1.05 var(--big)}.when strong{display:block;font:400 clamp(3rem,15.500vw,4.250rem)/1.05 var(--big);letter-spacing:-.01em;color:var(--lime)}
+.slides{position:absolute;inset:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}.slides::-webkit-scrollbar{display:none}.slides figure{position:relative;flex:0 0 100%;margin:0;scroll-snap-align:start;scroll-snap-stop:always}
+.hero .shade,.hero .when,.hero .dots{pointer-events:none}.hero .dots{position:absolute;top:12px;right:var(--side);display:flex;gap:6px}.dots i{width:7px;height:7px;border-radius:50%;background:#fff8;box-shadow:0 0 4px #0008}.dots .on{background:var(--lime)}
+.when small{display:block;font:600 1.0625rem/1.2 var(--mid);letter-spacing:.06em;margin-bottom:4px}
 .when .t{font-size:clamp(1.750rem,8.500vw,2.625rem);color:var(--paper);text-wrap:balance}.when span{font-size:1.125rem}
 .low .when{max-width:calc(100% - 2*var(--side))}
 .wx{position:absolute;right:var(--side);bottom:14px;display:grid;grid-template-columns:auto auto;align-items:center;justify-content:end;column-gap:8px;text-align:right}

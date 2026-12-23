@@ -8,6 +8,7 @@ async function open(who, when = '2040-01-01T15:00:00Z', opt = {}) {
   await p.route(/open-meteo|er-api|openfreemap/, r => r.request().url().includes('er-api') ? r.fulfill({ json: { result: 'success', time_last_update_unix: 2208988800, rates: { EUR: 0.9, GBP: 0.8, CHF: 0.85, ARS: 1500 } } }) : r.request().url().includes('meteo') ? r.fulfill({ json: { current: { temperature_2m: 16.6, weather_code: 2 }, daily: { time: ['2040-03-03', '2040-03-04'], temperature_2m_max: [19, 18], temperature_2m_min: [11, 10] } } }) : r.abort());
   await p.clock.install({ time: new Date(when) }); await p.goto(U); if (who) { await p.fill('#email', who + '@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); } return p;
 }
+const foto = async t => { const q = await b.newPage({ viewport: { width: 640, height: 400 } }); await q.setContent(`<body style="margin:0;background:linear-gradient(#58a,#a85);font:60px sans-serif">${t}`); const d = await q.screenshot({ type: 'jpeg' }); await q.close(); return d; };
 const go = async (p, h) => { await p.evaluate(x => { location.hash = x; }, h); await p.clock.runFor(900); await p.waitForTimeout(250); };
 const text = p => p.innerText('#main');
 const stored = p => p.evaluate(() => new Promise(ok => { const r = indexedDB.open('portal-private', 1); r.onsuccess = () => { const t = r.result.transaction(['kv', 'blobs', 'outbox']), n = {}; for (const s of ['kv', 'blobs', 'outbox']) t.objectStore(s).getAll().onsuccess = e => { n[s] = e.target.result; }; t.oncomplete = () => { r.result.close(); ok({ n: n.kv.length + n.blobs.length + n.outbox.length, blobs: n.blobs.length, outbox: n.outbox.length, txt: JSON.stringify(n.kv) }); }; }; }));
@@ -95,4 +96,15 @@ test('la versión se ve al pie de cada pantalla', async () => {
   assert.equal(fs.readFileSync('sw.js', 'utf8').match(/portal-([\d.]+)'/)[1], v);
   for (const h of ['#/inicio', '#/viaje', '#/explorar', '#/docs', '#/mas']) { await go(p, h); assert.equal(await p.innerText('.ver'), 'Versión ' + v); }
   assert.deepEqual(p.errs, []); await p.context().close();
+});
+
+test('ciudad: nombre arriba, país una sola vez y fotos que se deslizan', async () => {
+  for (const n of ['uno-1', 'uno-2']) blobs.set(`media/family/${n}.jpg`, { data: await foto(n), type: 'image/jpeg' });
+  await pool.query(`insert into storage.objects(bucket_id,name) values ('trip','media/family/uno-1.jpg'),('trip','media/family/uno-2.jpg') on conflict do nothing`);
+  await pool.query(`update cities set editorial = editorial || '{"photos":[{"path":"media/family/uno-1.jpg","title":"La plaza","credit":"Ana · CC0"},{"path":"media/family/uno-2.jpg","title":"El puente","credit":"Luis · CC0"}]}' where id='uno'`);
+  const p = await open('family'); await p.waitForSelector('.count'); assert.doesNotMatch(await text(p), /QUEREMOS VER/); assert.match(await text(p), /SABÍAS QUE/);
+  await go(p, '#/ciudad/uno'); await p.waitForFunction(() => document.querySelectorAll('.slides .pic.in').length === 2);
+  assert.equal((await text(p)).match(/País A/gi).length, 1); assert.equal(await p.innerText('.top h1'), 'CIUDAD UNO.'); assert.equal(await p.innerText('.cap'), 'La plaza');
+  await p.evaluate(() => { const g = document.querySelector('.slides'); g.scrollTo({ left: g.clientWidth, behavior: 'instant' }); }); await p.waitForFunction(() => document.querySelector('.cap').textContent === 'El puente');
+  assert.match(await text(p), /La plaza, Ana · CC0; El puente, Luis · CC0/); await p.screenshot({ path: shots + '/ciudad.png' }); assert.deepEqual(p.errs, []); await p.context().close();
 });
