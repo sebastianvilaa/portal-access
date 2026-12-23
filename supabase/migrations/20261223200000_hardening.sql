@@ -1,6 +1,5 @@
 -- "name" dentro de la subconsulta de lugares se resolvía como el nombre del lugar, no el del archivo.
-drop policy trip_read on storage.objects;
-create policy trip_read on storage.objects for select to authenticated using (bucket_id='trip' and (
+alter policy trip_read on storage.objects using (bucket_id='trip' and (
   (select private.is_admin())
   or (objects.name like 'media/%' and private.can_scope(split_part(objects.name,'/',2)))
   or (objects.name like 'docs/%' and exists (select 1 from public.documents d where d.path = objects.name))
