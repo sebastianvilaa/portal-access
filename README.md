@@ -15,4 +15,4 @@ npm run serve   # app local con datos ficticios (antes, npm run db)
 
 Al publicar una versión, cambiar `VERSION` en `js/config.js` y `CACHE` en `sw.js`.
 
-Fuentes: Anton y Barlow (OFL). Mapa: Leaflet (BSD-2) con datos de OpenStreetMap. PDF: pdf.js (Apache-2.0).
+Fuentes: Anton y Barlow (OFL). Mapa: MapLibre (BSD-3) con OpenFreeMap, OpenMapTiles y datos de OpenStreetMap. PDF: pdf.js (Apache-2.0).

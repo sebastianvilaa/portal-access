@@ -27,7 +27,13 @@ async function render(keep = false) {
   else if (a === 'mas') v = await moreView(b, q);
   else v = V.home();
   if (turn !== redraw) return;
-  const draw = () => { main.innerHTML = String(v); main.dataset.view = a; window.scrollTo(0, y); };
+  const draw = () => {
+    const old = $('#map', main); main.innerHTML = String(v); main.insertAdjacentHTML('beforeend', String(html`<button class="ver" data-act="update">Versión ${VERSION}</button>`)); main.dataset.view = a;
+    const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
+    if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
+    main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
+    window.scrollTo(0, y);
+  };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { try { await document.startViewTransition(draw).updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
   const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs' }[a] || a;
@@ -47,11 +53,20 @@ async function moreView(b, q) {
 }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
 async function show(img) { try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); img.classList.add('in'); } catch { img.remove(); } }
+const drawMap = m => import('./map.js').then(x => x.draw(m, S.places.filter(p => p.city_id === m.dataset.city && p.lat != null), m.dataset.cat, p => V.gdir(`${p.name}, ${p.address || V.city(p.city_id).name}`))).catch(() => { if (!m.map) m.remove(); });
+/** Cambia solo la lista y los lugares marcados: no mueve la pantalla ni reinicia el mapa. */
+function pickCategory(a) {
+  const { q } = route(), cid = q.get('ciudad') || $('#map', main)?.dataset.city || V.now().city?.id || S.cities[0]?.id, cat = a.dataset.cat, box = $('#places', main), m = $('#map', main);
+  history.replaceState(null, '', a.hash); a.parentElement.querySelectorAll('a').forEach(x => x.setAttribute('aria-current', String(x === a)));
+  box.style.minHeight = Math.max(box.offsetHeight, parseFloat(box.style.minHeight) || 0) + 'px';
+  box.innerHTML = String(html`${V.placeList(S.places.filter(p => p.city_id === cid && (!cat || p.category === cat)))}`); box.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
+  if (m) { m.dataset.cat = cat; drawMap(m); }
+}
 function hydrate() {
   main.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
   const w = $('[data-wx]', main); if (w) weather(w);
-  const m = $('#map', main); if (m) import('./map.js').then(x => x.draw(m, S.places.filter(p => p.city_id === m.dataset.city && p.lat != null))).catch(() => m.remove());
-  const d = $('#pdf', main); if (d) openDoc(d); const v = $('#ver', main); if (v) v.textContent = 'Versión ' + VERSION;
+  const m = $('#map', main); if (m) drawMap(m);
+  const d = $('#pdf', main); if (d) openDoc(d);
   if ($('#amt', main)) fx();
   const n = $('[data-count]', main); if (n && !matchMedia('(prefers-reduced-motion: reduce)').matches && !hydrate.done) { hydrate.done = true; const to = +n.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 700); n.textContent = Math.round(to + (1 - k) ** 3 * Math.min(40, to)); if (k < 1 && n.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f); }
 }
@@ -178,6 +193,7 @@ const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
   back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
+  update: checkUpdate,
   vote: async b => { const m = { place_id: b.id, user_id: me().user_id }, on = S.place_votes.some(v => v.place_id === m.place_id && v.user_id === m.user_id); const p = change(on ? { op: 'delete', table: 'place_votes', match: m } : { op: 'insert', table: 'place_votes', row: m }); render(true); await p; render(true); },
   mission: async b => { const j = S.journal.find(x => x.mission_id === b.id && x.user_id === me().user_id); if (!j) return F.memory('mision', { mission_id: b.id, city_id: find('missions', b.id).city_id || here() }); if (await ask('¿Desmarcar la misión?', 'También se borra su foto de la bitácora.', 'Desmarcar')) A.drop({ t: 'journal', id: j.id }); },
   del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },
@@ -206,6 +222,7 @@ const A = {
 };
 document.addEventListener('click', async e => {
   const r = e.target.closest('a[data-replace]'); if (r) { e.preventDefault(); location.replace(r.hash); return; }
+  const k = e.target.closest('a[data-cat]'); if (k) { e.preventDefault(); return pickCategory(k); }
   const b = e.target.closest('[data-act]'); if (!b) return;
   try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); }
 });
@@ -240,10 +257,26 @@ $('#form').onsubmit = async e => {
 addEventListener('online', () => refresh()); addEventListener('offline', () => document.body.classList.add('off'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.user && gate.hidden && Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
 
+// ---------- Versiones ----------
+// iOS retoma la app sin recargarla, así que se busca una versión nueva cada vez que vuelve a la pantalla.
+// Se aplica sola al abrir o al salir; si hay algo a medio escribir, se ofrece con un botón.
+let worker = null; const born = Date.now();
+const busy = () => $('#sheet').open || document.body.classList.contains('map-open') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+const activate = () => worker?.waiting?.postMessage('activar');
+function newVersion() {
+  if (!worker?.waiting || !navigator.serviceWorker.controller) return;
+  if (!busy() && (document.hidden || Date.now() - Math.max(born, resumed) < 15000)) activate(); else toast('Hay una versión nueva.', { label: 'Actualizar', run: activate });
+}
+async function checkUpdate() {
+  if (!worker) return toast('Este navegador no guarda versiones.');
+  try { await worker.update(); } catch { return toast('Necesitás conexión para buscar una versión nueva.'); }
+  if (worker.waiting) activate(); else toast(worker.installing ? 'Bajando la versión nueva…' : `Tenés la última versión: ${VERSION}.`);
+}
+let resumed = born;
+document.addEventListener('visibilitychange', () => { if (!worker) return; if (document.hidden) { if (!busy()) activate(); } else { resumed = Date.now(); newVersion(); worker.update().catch(() => {}); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { type: 'module' }).then(r => {
-  const offer = w => toast('Hay una versión nueva.', { label: 'Actualizar', run: () => w.postMessage('activar') });
-  if (r.waiting && navigator.serviceWorker.controller) offer(r.waiting);
-  r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); }); });
+  worker = r; newVersion();
+  r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => { if (w.state === 'installed') newVersion(); }); });
   let had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); had = true; });
 }).catch(() => {});
 
