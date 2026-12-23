@@ -43,6 +43,8 @@ export const db = {
   remove: (t, m) => call(`/rest/v1/${t}?${match(m)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }),
   rpc: (f, args) => call(`/rest/v1/rpc/${f}`, { method: 'POST', body: args }),
 };
+/** Aviso de un código impreso: no necesita cuenta y solo devuelve sí o no. */
+export const signal = key => raw('/rest/v1/rpc/stage_signal', { method: 'POST', body: { p_key: key } });
 export const files = {
   get: path => call(`/storage/v1/object/authenticated/${BUCKET}/${enc(path)}`, { blob: true }),
   async put(path, blob) {

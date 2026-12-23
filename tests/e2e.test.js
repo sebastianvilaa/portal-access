@@ -189,3 +189,19 @@ test('salir durante una descarga no deja nada en el teléfono', async () => {
   const p = await open('family'); await p.waitForSelector('.count'); await p.route('**/storage/v1/object/authenticated/**', async r => { await new Promise(ok => setTimeout(ok, 900)); await r.continue().catch(() => {}); }); await go(p, '#/mas/offline'); await p.click('[data-act=download]'); await p.waitForTimeout(300);
   await go(p, '#/mas/cuenta'); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); await p.waitForTimeout(3000); assert.equal((await stored(p)).n, 0); assert.equal(await p.evaluate(() => localStorage.length), 0); await p.context().close();
 });
+test('presentación: el código solo da la señal y solo si la pantalla espera', async () => {
+  const key = 'clave-impresa', nota = { path: 'media/solo/nota.mp3' }, wav = Buffer.alloc(8044); wav.write('RIFF'); wav.writeUInt32LE(8036, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(8000, 40); wav.fill(128, 44);
+  blobs.set(nota.path, { type: 'audio/mpeg', data: wav }); await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1)`, [nota.path]);
+  await pool.query(`insert into stage(id,data) values('prueba',$1)`, [{ titulo: 'Ensayo', nota: 'Probar antes.', telon: 'Un momento.', musica: { uno: nota }, escenas: [{ seg: 1, musica: 'uno', lineas: ['Primera escena'] }, { espera: true, lineas: ['Segunda escena'] }, { tipo: 'lugar', lineas: ['Final'], numero: 5 }] }]);
+  await pool.query(`insert into private.stage_keys values(encode(sha256(convert_to($1,'UTF8')),'hex'),'prueba')`, [key]);
+  const tel = await open(); const scan = async k => { await tel.goto(U + '?' + Math.random() + '#/s/' + k); await tel.click('#gate button'); await tel.waitForFunction(() => document.querySelector('#gate p').textContent); return tel.innerText('#gate p'); };
+  assert.equal(await scan(key), 'Todavía no.');
+  const fam = await open('family'); await fam.waitForSelector('.count'); await go(fam, '#/mas/escena/prueba'); assert.doesNotMatch(await fam.innerText('body'), /Ensayo|Probar antes/); await fam.context().close();
+  const p = await open('admin', undefined, { viewport: { width: 1280, height: 720 }, isMobile: false }); await p.waitForSelector('.count'); await go(p, '#/mas/escena/prueba'); await p.waitForSelector('[data-act=stage-wait]:not([disabled])'); assert.match(await p.innerText('#stage-ready'), /Todo listo/);
+  await p.click('[data-act=stage-wait]'); await p.waitForFunction(() => /Un momento/.test(document.querySelector('#stage')?.innerText)); for (let i = 0; i < 40 && !(await pool.query('select armed_until from stage')).rows[0].armed_until; i++) await p.waitForTimeout(50);
+  assert.equal(await scan('otra-clave'), 'Todavía no.'); assert.equal(await scan(key), 'Mirá la pantalla.'); assert.doesNotMatch(await tel.innerText('body'), /Ensayo|escena/);
+  const has = async t => { for (let i = 0; i < 30; i++) { await p.clock.runFor(300); if ((await p.innerText('#stage .scene:last-of-type')).includes(t)) return; await p.waitForTimeout(40); } assert.fail('No apareció: ' + t); };
+  await has('Primera escena'); await has('Segunda escena'); await p.clock.runFor(20000); await has('Segunda escena'); await p.keyboard.press('ArrowRight'); await has('FINAL');
+  await p.keyboard.press('Escape'); await p.waitForFunction(() => !document.querySelector('#stage')); await p.waitForTimeout(300); assert.equal((await pool.query('select armed_until from stage')).rows[0].armed_until, null); assert.equal(await scan(key), 'Todavía no.');
+  assert.deepEqual(p.errs, []); await p.context().close(); await tel.context().close();
+});
