@@ -1,0 +1,123 @@
+import { auth, db, files, Offline, ApiError } from './api.js';
+// Todo lo privado vive en IndexedDB, separado por usuario, y se borra al salir. El service worker no lo toca.
+const NAME = 'portal-private';
+let conn;
+const open = () => conn ||= new Promise((ok, no) => {
+  const r = indexedDB.open(NAME, 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('blobs'); r.result.createObjectStore('outbox', { keyPath: 'n', autoIncrement: true }); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => { conn = null; no(r.error); };
+});
+async function tx(store, mode, f) {
+  const d = await open();
+  return new Promise((ok, no) => { const t = d.transaction(store, mode), r = f(t.objectStore(store)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); });
+}
+const k = n => `${auth.user?.id}:${n}`;
+export const kv = { get: n => tx('kv', 'readonly', s => s.get(k(n))), set: (n, v) => tx('kv', 'readwrite', s => s.put(v, k(n))) };
+export async function wipe() {
+  for (const u of urls.values()) URL.revokeObjectURL(u);
+  urls.clear(); S = blank();
+  for (const s of ['kv', 'blobs', 'outbox']) await tx(s, 'readwrite', o => o.clear());
+}
+const TABLES = {
+  settings: 'select=data', cities: 'select=*&order=position', lodgings: 'select=*&order=checkin_date', events: 'select=*&order=day,starts',
+  guides: 'select=*&order=position', documents: 'select=*&order=title', places: 'select=*&order=name', place_votes: 'select=*',
+  missions: 'select=*&order=position', journal: 'select=*&order=day.desc,created_at.desc', reminders: 'select=*&order=fires_at',
+  members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*',
+};
+const blank = () => ({ ...Object.fromEntries(Object.keys(TABLES).map(t => [t, []])), at: null, legacy: null });
+export let S = blank();
+export const me = () => S.members.find(m => m.user_id === auth.user?.id) || null;
+export const settings = () => S.settings[0]?.data || {};
+export const loadCache = async () => { const c = await kv.get('snap'); if (c) S = { ...blank(), ...c }; return !!c; };
+export class NoAccess extends Error {}
+const missing = e => e instanceof ApiError && (e.status === 404 || ['42P01', 'PGRST205'].includes(e.code));
+
+export async function sync() {
+  let members;
+  try { members = await db.list('members', TABLES.members); }
+  catch (e) {
+    if (!missing(e)) throw e;
+    const rows = await db.list('portal_content', 'select=id,title,body&order=id'); // base todavía sin migrar
+    if (!rows.length) throw new NoAccess();
+    S = { ...blank(), legacy: rows, at: new Date().toISOString() }; await kv.set('snap', S); return;
+  }
+  if (!members.some(m => m.user_id === auth.user.id)) { await wipe(); throw new NoAccess(); } // acceso revocado: no queda copia local
+  await flush();
+  const names = Object.keys(TABLES).filter(t => t !== 'members');
+  const got = await Promise.all(names.map(t => db.list(t, TABLES[t])));
+  const next = { ...blank(), members, at: new Date().toISOString() };
+  names.forEach((t, i) => { next[t] = got[i]; });
+  // Un documento que dejó de estar permitido tampoco queda en el teléfono.
+  const allowed = new Set(paths(next));
+  for (const key of await tx('blobs', 'readonly', s => s.getAllKeys())) {
+    const p = key.slice(key.indexOf(':') + 1);
+    if (!key.startsWith(auth.user.id + ':') || (!allowed.has(p) && !(await queued()).some(o => o.path === p))) { await tx('blobs', 'readwrite', s => s.delete(key)); urls.delete(p); }
+  }
+  S = next; for (const o of await queued()) apply(o);
+  await kv.set('snap', S);
+}
+export const paths = s => [...new Set([
+  ...s.cities.flatMap(c => [c.cover_path, c.hero_path]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...s.documents.map(d => d.path),
+  ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path),
+].filter(Boolean))];
+
+// ---------- Archivos ----------
+const urls = new Map();
+export async function file(path) {
+  const hit = await tx('blobs', 'readonly', s => s.get(k(path))); if (hit) return hit;
+  const b = await files.get(path); await tx('blobs', 'readwrite', s => s.put(b, k(path))).catch(() => {}); return b;
+}
+export async function fileUrl(path) { if (!urls.has(path)) urls.set(path, URL.createObjectURL(await file(path))); return urls.get(path); }
+export async function offlineState() { const have = new Set(await tx('blobs', 'readonly', s => s.getAllKeys())), all = paths(S); return { total: all.length, have: all.filter(p => have.has(k(p))).length }; }
+export async function downloadAll(progress) {
+  const all = paths(S); let done = 0, failed = 0;
+  await navigator.storage?.persist?.();
+  for (const p of all) { try { await file(p); } catch (e) { if (e instanceof Offline) throw e; failed++; } progress(++done, all.length); }
+  return { total: all.length, failed };
+}
+
+// ---------- Cola de cambios ----------
+const keyOf = { place_votes: ['place_id', 'user_id'], push_subscriptions: ['endpoint'], budgets: ['scope'], settings: ['id'], members: ['user_id'] };
+const same = (t, a, b) => (keyOf[t] || ['id']).every(c => a[c] === b[c]);
+export const queued = async () => (await tx('outbox', 'readonly', s => s.getAll())).filter(o => o.uid === auth.user?.id);
+function apply(o) {
+  const l = S[o.table]; if (!l) return;
+  const i = l.findIndex(r => same(o.table, r, o.match || o.row));
+  if (o.op === 'insert' && i < 0) l.push({ ...o.row, _local: true });
+  if (o.op === 'update' && i >= 0) l[i] = { ...l[i], ...o.patch, _local: true };
+  if (o.op === 'delete' && i >= 0) l.splice(i, 1);
+}
+/** Registra el cambio en el teléfono y lo envía cuando se puede. */
+export async function change(o) {
+  if (o.blob) { await tx('blobs', 'readwrite', s => s.put(o.blob, k(o.path))); }
+  const rec = { ...o, uid: auth.user.id, at: new Date().toISOString() }; delete rec.blob;
+  await tx('outbox', 'readwrite', s => s.add(rec)); apply(rec); await kv.set('snap', S);
+  try { await flush(); await sync(); return true; } catch (e) { if (e instanceof Offline) return false; throw e; }
+}
+let flushing = null;
+export const flush = () => flushing ||= run().finally(() => { flushing = null; });
+async function run() {
+  for (const o of await queued()) {
+    if (o.error) continue; // espera una decisión de la persona
+    try {
+      if (o.path) await files.put(o.path, await tx('blobs', 'readonly', s => s.get(k(o.path))));
+      if (o.op === 'insert') await db.insert(o.table, o.row);
+      if (o.op === 'delete') await db.remove(o.table, o.match);
+      if (o.op === 'update') {
+        const r = await db.update(o.table, o.version ? { ...o.match, version: o.version } : o.match, o.patch);
+        if (!r?.length) { await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'conflicto' })); continue; }
+      }
+      await tx('outbox', 'readwrite', s => s.delete(o.n));
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status === 401 || e.status === 429 || e.status >= 500) throw e;
+      await tx('outbox', 'readwrite', s => s.put({ ...o, error: e.message }));
+    }
+  }
+}
+export const discard = n => tx('outbox', 'readwrite', s => s.delete(n));
+/** Reaplica un cambio en conflicto sobre la versión actual, después de que la persona lo decidió. */
+export async function retry(n) {
+  const o = (await queued()).find(x => x.n === n); if (!o) return; delete o.error;
+  if (o.op === 'update' && o.version) { const r = await db.list(o.table, `select=version&id=eq.${encodeURIComponent(o.match.id)}`); if (r[0]) o.version = r[0].version; }
+  await tx('outbox', 'readwrite', s => s.put(o)); await sync();
+}

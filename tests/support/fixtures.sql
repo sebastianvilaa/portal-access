@@ -1,0 +1,46 @@
+-- Datos ficticios: ninguna ciudad, fecha ni reserva corresponde a un viaje real.
+insert into auth.users(id,email) values
+ ('00000000-0000-4000-8000-000000000001','admin@example.test'),('00000000-0000-4000-8000-000000000002','budget@example.test'),
+ ('00000000-0000-4000-8000-000000000003','family@example.test'),('00000000-0000-4000-8000-000000000004','later@example.test'),
+ ('00000000-0000-4000-8000-000000000005','outsider@example.test');
+insert into members(user_id,display_name,initials,role,active,access_from) values
+ ('00000000-0000-4000-8000-000000000001','Admin','AD','admin',true,null),
+ ('00000000-0000-4000-8000-000000000002','Bea','BE','budget',true,null),
+ ('00000000-0000-4000-8000-000000000003','Fede','FE','family',true,null),
+ ('00000000-0000-4000-8000-000000000004','Lara','LA','family',true,'2999-01-01');
+update settings set data = '{"brand":["DEMO","2040."],"tagline":"THE TEST EDITION","start":"2040-03-01","home_tz":"America/Argentina/Buenos_Aires","flags":{"explorar":true,"mapa":true,"juegos":true,"bitacora":true,"herramientas":true,"presupuesto":true}}';
+insert into cities(id,scope,position,name,short,country,country_code,tz,lat,lng,arrives,departs,editorial) values
+ ('uno','family',1,'Ciudad Uno','UNO','País A','AA','Europe/London',10,10,'2040-03-02','2040-03-05','{"why":"Texto de prueba.","history":"Historia de prueba.","food":"Comida de prueba.","highlights":["Plaza","Museo"]}'),
+ ('dos','family',2,'Ciudad Dos','DOS','País B','BB','Europe/Madrid',11,11,'2040-03-05','2040-03-08','{}'),
+ ('tres','solo',3,'Ciudad Tres','TRE','País C','CC','Europe/Zurich',12,12,'2040-03-08','2040-03-10','{}');
+insert into lodgings(id,city_id,scope,name,address,maps_query,checkin_date,checkin_time,checkout_date,checkout_time,sync_state) values
+ ('10000000-0000-4000-8000-000000000001','uno','family','Casa Prueba','Calle Falsa 123','Calle Falsa 123','2040-03-02','15:00','2040-03-05','11:00','conciliado'),
+ ('10000000-0000-4000-8000-000000000002','tres','solo','Hotel Solo','Calle 9','Calle 9','2040-03-08','15:00','2040-03-10','11:00','conciliado');
+insert into events(id,scope,city_id,kind,title,status,day,starts,part,tz,end_day,ends,end_tz,place,maps_query,provider,previous,details,source,sync_state) values
+ ('20000000-0000-4000-8000-000000000001','family','uno','vuelo','Vuelo de prueba','confirmado','2040-03-02','09:00',null,'America/Argentina/Buenos_Aires','2040-03-02','18:00','Europe/London','Aeropuerto','Aeropuerto','Aerolínea','{"starts":"09:30","ends":"18:20","source":"Aviso de prueba"}','{"asientos":"1A–1D"}','Prueba','conciliado'),
+ ('20000000-0000-4000-8000-000000000002','family','uno','tour','Paseo guiado','confirmado','2040-03-03','10:30',null,'Europe/London',null,null,null,'Plaza Central','Plaza Central','Guías',null,'{}','Prueba','conciliado'),
+ ('20000000-0000-4000-8000-000000000003','family','uno','libre','Tiempo libre','libre','2040-03-03',null,'Tarde','Europe/London',null,null,null,null,null,null,null,'{}','Prueba','conciliado'),
+ ('20000000-0000-4000-8000-000000000004','solo','tres','actividad','Caminata sola','planificado','2040-03-09','10:00',null,'Europe/Zurich',null,null,null,'Monte','Monte',null,null,'{}','Prueba','conciliado');
+insert into documents(id,scope,city_id,event_id,kind,passenger,title,path,sha256,has_prices) values
+ ('30000000-0000-4000-8000-000000000001','family','uno','20000000-0000-4000-8000-000000000001','pasaje','Fede','Pasaje sin importe','docs/a.pdf',repeat('a',64),false),
+ ('30000000-0000-4000-8000-000000000002','family','uno',null,'recibo',null,'Recibo con importe','docs/b.pdf',repeat('b',64),true),
+ ('30000000-0000-4000-8000-000000000003','solo','tres',null,'pasaje','Admin','Pasaje solo','docs/c.pdf',repeat('c',64),false);
+insert into storage.objects(bucket_id,name) values ('trip','docs/a.pdf'),('trip','docs/b.pdf'),('trip','docs/c.pdf'),
+ ('trip','media/family/x.jpg'),('trip','media/solo/y.jpg');
+insert into expenses(id,scope,city_id,category,concept,status,amount,currency,paid_on) values
+ ('40000000-0000-4000-8000-000000000001','family','uno','Transporte','Tren','pagado',100,'EUR','2039-12-01'),
+ ('40000000-0000-4000-8000-000000000002','family','uno','Alojamiento','Casa','pendiente',500,'GBP',null),
+ ('40000000-0000-4000-8000-000000000003','solo','tres','Transporte','Pase','pagado',52,'CHF','2039-12-02');
+insert into budgets values ('family',5000,'USD',null),('solo',900,'USD',null);
+insert into places(id,city_id,category,name,note,lat,lng,created_by) values
+ ('50000000-0000-4000-8000-000000000001','uno','Pub','El Pub','Por la música',10.001,10.001,'00000000-0000-4000-8000-000000000001');
+insert into places(id,scope,city_id,category,name,created_by) values
+ ('50000000-0000-4000-8000-000000000002','solo','tres','Mirador','Mirador Solo','00000000-0000-4000-8000-000000000001');
+insert into missions(id,city_id,position,title,hint,secret) values ('m1',null,1,'Foto con un bus',null,false),('m2','uno',2,'Misión secreta','Shh',true);
+insert into guides(id,kind,position,title,body) values
+ ('p1','pais',1,'País A','{"Moneda":"Moneda A (EUR)","Enchufes":"Tipo G"}'),
+ ('f1','frases',1,'Inglés','{"grupos":[{"t":"Restaurante","f":[["La cuenta, por favor","The bill, please"]]}]}'),
+ ('q1','preparativo',150,'Revisar documentos','{"dias":150}'),('k1','curiosidad',1,'Dato','{"texto":"Un dato de prueba."}');
+insert into reminders(id,scope,money,title,fires_at) values ('60000000-0000-4000-8000-000000000001','family',false,'Check-in','2039-01-01'),
+ ('60000000-0000-4000-8000-000000000002','family',true,'Cobro casa','2039-01-01'),('60000000-0000-4000-8000-000000000003','solo',false,'Cosa sola','2039-01-01');
+insert into portal_content values ('00','Inicio','[]'),('01','Ciudad Uno','[{"title":"Día 1","detail":"Detalle"}]');
