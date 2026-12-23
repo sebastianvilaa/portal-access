@@ -95,6 +95,16 @@ export const cityPage = id => { const c = city(id); return c ? cityView(c, c.arr
 const gone = () => html`${head('NO ESTÁ')}<div class="pad">${empty('No encontramos esto', 'Puede que se haya quitado o que tu cuenta no tenga acceso.')}</div>`;
 const fact = (k, v) => v ? html`<div class="kv"><dt>${k}</dt><dd>${v}</dd></div>` : '';
 const sync = r => r._local ? html`<p class="dim">Guardado en este teléfono, pendiente de enviar.</p>` : admin() && r.sync_state === 'pendiente' ? html`<p class="dim">Pendiente de conciliar con el documento maestro.</p>` : '';
+/** Estado informado por el proveedor. Siempre con fuente y hora, y nunca en lugar del horario oficial. */
+function live(e) {
+  const f = S.flight_status.find(x => x.event_id === e.id), v = e.details?.en_vivo, link = v && /^https:/.test(v.enlace) ? html`<a class="btn ghost" href="${v.enlace}" target="_blank" rel="noopener">${v.nombre || 'Ver en vivo'}</a>` : '';
+  if (e.kind !== 'vuelo' || e.status !== 'confirmado') return link && html`<div class="row">${link}</div>`;
+  if (!f) return settings().vuelos || link ? html`<section class="live"><small>ESTADO DEL VUELO</small><p class="dim">${settings().vuelos ? 'Aparece acá desde 24 horas antes de salir.' : 'Consultalo en el sitio oficial el día del vuelo.'}</p>${link}</section>` : '';
+  const x = L.flightView(f), side = (t, p) => html`<div><small>${t}</small><strong>${p.time || '—'}</strong><small>${p.was ? html`<s>${p.was}</s> ` : ''}${p.real ? 'real' : p.was ? 'estimada' : ''}</small></div>`;
+  return html`<section class="live ${x.tone}"><small>ESTADO DEL VUELO</small><b class="st">${x.label}</b><div class="clock">${side('SALIDA', x.dep)}<i></i>${side('LLEGADA', x.arr)}</div>
+  <dl>${fact('Terminal', x.dep.terminal)}${fact('Puerta', x.dep.gate)}${fact('Terminal de llegada', x.arr.terminal)}${fact('Cinta de equipaje', x.arr.belt)}</dl>
+  <p class="dim">${f.source} · consultado el ${D.stamp(f.checked_at)}.${x.old ? ' Puede estar desactualizado.' : ''} Confirmalo en las pantallas del aeropuerto.</p>${link}</section>`;
+}
 export function eventPage(id) {
   const e = S.events.find(x => x.id === id); if (!e) return gone();
   const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = L.docsFor(e, tickets()), c = city(e.city_id);
@@ -104,6 +114,7 @@ export function eventPage(id) {
   <div class="pad">${chip(e.status)}
   ${e.previous ? html`<div class="alert"><b>Cambió el horario</b><p><s>${e.previous.starts}${e.previous.ends ? ' → ' + e.previous.ends : ''}</s> &nbsp; <strong>${e.starts}${e.ends ? ' → ' + e.ends : ''}</strong></p><small>${e.previous.source || ''}</small></div>` : ''}
   ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
+  ${move ? live(e) : ''}
   ${be ? html`<div class="tip"><small>RECOMENDACIÓN DE LA APP, NO ES UN HORARIO OFICIAL</small><p>Estar en ${d.desde || e.place || 'el lugar'} a las <b>${D.localTime(e.tz, be)}</b>${D.localDay(e.tz, be) !== e.day ? ' del día anterior' : ''}.</p>${d.salida_alojamiento ? html`<p>Salir del alojamiento a las <b>${d.salida_alojamiento}</b>.</p>` : ''}</div>` : ''}
   ${e.description ? html`<p>${e.description}</p>` : ''}
   <dl>${fact('Lugar', e.place)}${fact('Proveedor', e.provider)}${fact('Servicio', d.servicio)}${fact('Terminal', d.terminal)}${fact('Asientos', d.asientos)}${fact('Equipaje', d.equipaje)}${fact('Duración', d.duracion)}${fact('Recorrido', d.recorrido)}${fact('Notas', d.notas)}${fact('Fuente', e.source)}</dl>
@@ -249,11 +260,13 @@ export function budget(q, r) {
 
 // ---------- Administración ----------
 export const FEATURES = { explorar: 'Explorar', mapa: 'Mapa', herramientas: 'Herramientas', juegos: 'Juegos', bitacora: 'Bitácora', presupuesto: 'Presupuesto', push: 'Notificaciones push' };
-export function adminPage(log) {
+export function adminPage(log, keys = []) {
   if (!admin()) return gone();
   return html`${head('LABORATORIO', 'SOLO ADMINISTRACIÓN')}<div class="pad"><h2 class="h">PERSONAS</h2>${S.members.map(m => html`<details><summary>${m.display_name}<small>${{ admin: 'Administrador', budget: 'Familia y presupuesto', family: 'Familia' }[m.role]} · ${m.active ? (m.access_from ? `desde el ${D.dayMonth(m.access_from)} ${m.access_from.slice(0, 4)}` : 'con acceso') : 'sin acceso'}</small></summary>${m.user_id === me().user_id ? html`<p class="dim">Es tu cuenta.</p>` : html`<div class="row"><button class="btn ${m.active ? 'ghost' : ''}" data-act="toggle-member" data-id="${m.user_id}">${m.active ? 'Quitar acceso' : 'Habilitar'}</button><button class="btn ghost" data-act="edit-member" data-id="${m.user_id}">Editar</button></div>${Object.entries(FEATURES).map(([k, n]) => html`<label class="check"><input type="checkbox" data-flag="${k}" data-id="${m.user_id}" ${L.feature(m, settings(), k) ? raw('checked') : ''}> ${n}</label>`)}`}</details>`)}
   <button class="btn ghost wide" data-act="link-member">Vincular una cuenta</button><p class="dim">Primero creá la cuenta en Supabase, en Authentication › Users. Después vinculala acá: queda sin acceso hasta que la habilites.</p>
   <h2 class="h">CONTENIDO</h2><div class="row"><button class="btn ghost" data-act="new-event">Actividad o traslado</button><button class="btn ghost" data-act="new-lodging">Alojamiento</button><button class="btn ghost" data-act="upload-docs">Documentos</button><button class="btn ghost" data-act="upload-media">Portadas</button><button class="btn ghost" data-act="import">Importar datos</button></div>
+  <h2 class="h">ESTADO DE VUELOS</h2><p class="dim">${settings().vuelos ? 'El servicio responde. Se consulta solo, desde 24 horas antes de cada vuelo.' : 'Todavía sin conectar.'}</p><button class="btn ghost" data-act="test-flights">Probar el servicio</button>
+  <h2 class="h">CLAVES PARA CARGAR CONTENIDO</h2><p class="dim">Permiten leer y cargar el contenido del viaje desde afuera de la app. No eliminan nada ni cambian personas.</p>${keys.map(k => { const on = !k.revoked_at && new Date(k.expires_at) > new Date(); return html`<div class="line"><span><b>${k.name}</b><small>${on ? `vence el ${D.dayMonth(k.expires_at.slice(0, 10))} · ${k.last_used ? 'último uso: ' + D.stamp(k.last_used) : 'sin uso'}` : k.revoked_at ? 'revocada' : 'vencida'}</small></span>${on ? html`<button class="btn ghost" data-act="revoke-key" data-id="${k.id}">Revocar</button>` : ''}</div>`; })}<button class="btn ghost" data-act="new-key">Generar clave para ChatGPT</button>
   <h2 class="h">PROBAR OTRO DÍA</h2><label class="sel">Ver la app como si fuera otro día<input type="date" data-day value="${forced() || ''}"></label>
   <h2 class="h">PARA CONCILIAR</h2><p class="dim">Cambios hechos en la app que todavía no se pasaron al documento maestro.</p>${log.length ? html`${log.map(c => html`<div class="alert"><b>${{ INSERT: 'Alta', UPDATE: 'Edición', DELETE: 'Baja' }[c.action]} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept}</b><p>${diff(c)}</p><small>${person(c.by_user)?.display_name || ''} · ${D.stamp(c.at)}</small><div class="row"><button class="btn ghost" data-act="reconcile" data-n="${c.id}">Ya está en el maestro</button></div></div>`)}<button class="btn ghost wide" data-act="copy-log">Copiar resumen</button>` : html`<p class="dim">No hay cambios pendientes.</p>`}</div>`;
 }

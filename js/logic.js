@@ -74,3 +74,13 @@ export function docGroups(docs, events, cities) {
   const at = r => r.event ? sortKey(r.event) : '9999', order = [...cities.map(c => c.id), ''];
   return order.map(id => ({ id, name: cities.find(c => c.id === id)?.name || 'Generales', items: [...rows.values()].filter(r => (order.includes(r.city) ? r.city : '') === id).sort((a, b) => at(a).localeCompare(at(b)) || a.title.localeCompare(b.title)).map(r => ({ ...r, docs: r.docs.sort((a, b) => String(a.passenger || '').localeCompare(String(b.passenger || ''))) })) })).filter(g => g.items.length);
 }
+
+// ---------- Estado de vuelos ----------
+const FLIGHT = { scheduled: 'Programado', active: 'En vuelo', landed: 'Aterrizó', cancelled: 'Cancelado', diverted: 'Desviado', incident: 'Con novedades' };
+/** Las horas llegan como hora local de cada aeropuerto. "was" es la programada, si cambió. */
+export function flightView(f, now = new Date()) {
+  const d = f.data, hour = t => t?.slice(11, 16) || null;
+  const side = p => { const t = p?.actual || p?.estimated || p?.scheduled; return { time: hour(t), was: p?.scheduled && t !== p.scheduled ? hour(p.scheduled) : null, real: !!p?.actual, terminal: p?.terminal, gate: p?.gate, belt: p?.belt }; };
+  const late = d.dep?.delay >= 10 && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
+  return { label: late ? `Demorado ${d.dep.delay} min` : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late ? 'late' : '', dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > 3 * 36e5 };
+}

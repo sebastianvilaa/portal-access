@@ -130,3 +130,23 @@ test('bienvenida: aparece la primera vez, guía según el teléfono y se puede v
     await p.click('[data-act=welcome-done]'); await p.waitForSelector('.count'); await p.reload(); await p.waitForSelector('.count'); await go(p, '#/mas/preferencias'); await p.click('text=Instalar y activar'); await p.waitForSelector('.steps'); assert.deepEqual(p.errs, []); await p.context().close();
   }
 });
+test('vuelo: estado con fuente, hora de consulta y enlace en vivo', async () => {
+  const V = '20000000-0000-4000-8000-000000000001', T = '20000000-0000-4000-8000-000000000002';
+  await pool.query(`update events set details = details || '{"en_vivo":{"nombre":"Estado en la aerolínea","enlace":"https://example.test/estado"}}' where id=$1`, [V]);
+  const p = await open('family', '2040-03-02T10:00:00Z'); await p.waitForSelector('#main .pad'); await go(p, '#/evento/' + V); assert.match(await p.innerText('.live'), /sitio oficial[\s\S]*Estado en la aerolínea/i);
+  await pool.query(`insert into flight_status(event_id,scope,data,source,checked_at) values($1,'family',$2,'Aviationstack','2040-03-02T09:50Z')`, [V, { status: 'scheduled', dep: { scheduled: '2040-03-02T09:00', estimated: '2040-03-02T09:40', delay: 40, terminal: 'A', gate: '12' }, arr: { scheduled: '2040-03-02T18:00' } }]);
+  await p.reload(); await p.waitForSelector('.live .st'); const t = await p.innerText('.live'); assert.match(t, /Demorado 40 min[\s\S]*09:40[\s\S]*09:00[\s\S]*estimada[\s\S]*Puerta\s+12[\s\S]*Aviationstack · consultado/); assert.doesNotMatch(t, /desactualizado/);
+  await p.locator('.live').scrollIntoViewIfNeeded(); await p.screenshot({ path: shots + '/vuelo.png' }); await go(p, '#/evento/' + T); assert.equal(await p.locator('.live').count(), 0); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('laboratorio: clave para ChatGPT, prueba de vuelos e importación con vista previa', async () => {
+  const p = await open('admin'); await p.route('**/functions/v1/vuelos', r => r.fulfill({ json: { error: 'Falta la clave del servicio' } })); await p.waitForSelector('.count'); await go(p, '#/mas/admin');
+  await p.click('[data-act=test-flights]'); await p.waitForFunction(() => /Falta la clave/.test(document.body.innerText));
+  await p.click('[data-act=new-key]'); await p.fill('[name=until]', new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)); await p.click('#sheet .form .btn'); await p.clock.runFor(100); assert.match((await p.innerText('.key')).trim(), /^viaje_[0-9a-f]{64}$/); await p.screenshot({ path: shots + '/clave.png' }); await p.click('#sheet [data-act=close]');
+  await pool.query(`update private.content_keys set expires_at='2041-01-01'`); await go(p, '#/mas'); await go(p, '#/mas/admin'); // la app de prueba está en 2040
+  await p.click('[data-act=revoke-key]'); await p.click('#sheet [data-v="1"]'); await p.waitForFunction(() => /revocada/.test(document.querySelector('#main').innerText));
+  const file = o => ({ name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ operaciones: o })) }), op = { tabla: 'guides', id: 'imp-1', datos: { kind: 'curiosidad', position: 99, title: 'Importada', body: { texto: 'x' } } };
+  const send = async o => { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('[data-act=import]')]); await c.setFiles(file(o)); }, n = async () => (await pool.query(`select count(*)::int n from guides where id='imp-1'`)).rows[0].n;
+  await send([op, { tabla: 'members', id: 'x', datos: { role: 'admin' } }]); await p.waitForFunction(() => /Operación 2: Tabla no admitida/.test(document.body.innerText)); assert.equal(await n(), 0);
+  await send([op]); await p.waitForSelector('#sheet [data-v="1"]'); assert.match(await p.innerText('#sheet'), /1 altas, 0 ediciones/); assert.equal(await n(), 0); await p.click('#sheet [data-v="1"]'); await p.waitForFunction(() => /Cambios aplicados/.test(document.body.innerText)); assert.equal(await n(), 1);
+  await p.screenshot({ path: shots + '/laboratorio.png', fullPage: true }); assert.deepEqual(p.errs, []); await p.context().close();
+});

@@ -22,7 +22,7 @@ const TABLES = {
   settings: 'select=data', cities: 'select=*&order=position', lodgings: 'select=*&order=checkin_date', events: 'select=*&order=day,starts',
   guides: 'select=*&order=position', documents: 'select=*&order=title', places: 'select=*&order=name', place_votes: 'select=*',
   missions: 'select=*&order=position', journal: 'select=*&order=day.desc,created_at.desc', reminders: 'select=*&order=fires_at',
-  members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*',
+  members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*', flight_status: 'select=*',
 };
 const blank = () => ({ ...Object.fromEntries(Object.keys(TABLES).map(t => [t, []])), at: null, legacy: null });
 export let S = blank();
