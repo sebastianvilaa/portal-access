@@ -102,3 +102,10 @@ test('avisos push: solo a quien puede verlos, una sola vez, y nadie los dispara 
   for (const f of ['push_claim()', `push_setup('x')`, `push_drop('x')`]) await denied(as(ids.admin, `select ${f}`));
   assert.equal((await pool.query(`select push_setup('incorrecto') v`)).rows[0].v, null);
 });
+test('la foto de un lugar la ve la familia; la de un gasto, solo quien ve importes', async () => {
+  const p = `photos/${ids.admin}/lugar.jpg`, g = `photos/${ids.admin}/gasto.jpg`, see = async (u, n) => (await as(u, 'select 1 from storage.objects where name=$1', [n])).rowCount;
+  await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1),('trip',$2)`, [p, g]);
+  await pool.query(`update places set photo_path=$1 where id='50000000-0000-4000-8000-000000000001'`, [p]);
+  await pool.query(`update expenses set photo_path=$1 where id='40000000-0000-4000-8000-000000000001'`, [g]);
+  assert.deepEqual([await see(ids.family, p), await see(ids.budget, p), await see(ids.family, g), await see(ids.budget, g), await see(ids.outsider, p)], [1, 1, 0, 1, 0]);
+});
