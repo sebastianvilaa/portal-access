@@ -1,5 +1,5 @@
 import { VERSION } from './config.js';
-import { auth, db, Offline, ApiError } from './api.js';
+import { auth, db, call, Offline, ApiError } from './api.js';
 import * as store from './store.js';
 import { S, me, settings, change, kv } from './store.js';
 import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed } from './ui.js';
@@ -49,7 +49,7 @@ async function moreView(b, q) {
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
-  if (b === 'admin') return V.adminPage(await pendingLog());
+  if (b === 'admin') return V.adminPage(...await Promise.all([pendingLog(), db.rpc('content_key_list', {}).catch(() => [])]));
   offline = await store.offlineState();
   return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
 }
@@ -134,10 +134,19 @@ async function uploadMedia() {
   if (n) toast(`${n} fotos listas.`);
 }
 async function importData() {
-  const [f] = await pick('application/json'); if (!f) return; const j = JSON.parse(await f.text()); let n = 0;
+  const [f] = await pick('application/json'); if (!f) return; const j = JSON.parse(await f.text()); let n = 0; if (j.operaciones) return importOps(j.operaciones);
   if (j.settings) await db.update('settings', { id: 1 }, { data: { ...settings(), ...j.settings } });
   for (const t of ['cities', 'lodgings', 'events', 'guides', 'documents', 'expenses', 'budgets', 'places', 'missions', 'reminders']) for (const r of j[t] || []) { await db.insert(t, r); n++; }
   await store.sync(); toast(`${n} registros procesados. Los que ya existían no se tocaron.`);
+}
+
+/** Primero simula en la base y muestra qué cambiaría; recién después de aceptar se guarda, todo o nada. */
+async function importOps(ops) {
+  const say = r => `Operación ${(r.indice ?? 0) + 1}: ${r.error}`, dry = await db.rpc('content_import', { p_ops: ops, p_dry: true }); if (!dry.ok) throw new Error(say(dry));
+  const c = {}; for (const r of dry.resultados) c[r.accion] = (c[r.accion] || 0) + 1; const dup = dry.resultados.filter(r => r.posible_duplicado).length;
+  if (!await ask('¿Aplicar los cambios?', `${c.alta || 0} altas, ${c['edición'] || 0} ediciones y ${c['sin cambios'] || 0} sin cambios.${dup ? ` ${dup} altas podrían estar repetidas.` : ''}`, 'Aplicar')) return;
+  const r = await db.rpc('content_import', { p_ops: ops, p_dry: false }); if (!r.ok) throw new Error(say(r));
+  await store.sync(); toast('Cambios aplicados.');
 }
 
 // ---------- Bienvenida ----------
@@ -235,6 +244,12 @@ const A = {
     await db.update('change_log', { row_id: l.row_id }, { reconciled_at: new Date().toISOString() }); // incluye los cambios previos de la misma fila
     await store.sync(); render(true);
   },
+  'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
+  'new-key': () => form('Clave para ChatGPT', [['until', 'Vence el', 'date', true]], { until: new Date(Date.now() + 200 * 864e5).toISOString().slice(0, 10) }, async o => {
+    const k = await db.rpc('content_key_create', { p_name: 'ChatGPT', p_until: o.until }); render(true);
+    setTimeout(() => sheet('Copiá la clave ahora', html`<p>Se muestra esta única vez. Pegala solo en la configuración de la acción de ChatGPT, nunca en un chat ni en Central.md.</p><p class="key">${k}</p><button class="btn wide" data-act="copy" data-v="${k}">Copiar clave</button>`));
+  }),
+  'revoke-key': async b => { if (await ask('¿Revocar la clave?', 'Deja de funcionar en el momento. Podés generar otra cuando quieras.', 'Revocar')) { await db.rpc('content_key_revoke', { p_id: b.id }); render(true); } },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
   download: async b => { const p = $('progress', main), dl = $('#dl'); b.disabled = true; dl.textContent = 'Descargando…'; try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; dl.textContent = `Descargando: ${n} de ${t}.`; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
   retry: async b => { await store.retry(+b.n); render(true); }, discard: async b => { await store.discard(+b.n); await store.sync(); render(true); },

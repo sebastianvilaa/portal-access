@@ -157,3 +157,6 @@ dialog.full{height:100dvh;max-height:none;border-radius:0;padding-top:env(safe-a
 #toast{position:fixed;inset:auto 16px calc(var(--bar) + 14px);max-width:528px;margin:auto;padding:13px 16px;background:var(--paper);color:var(--ink);border-radius:4px;z-index:9;display:flex;gap:14px;align-items:center;justify-content:space-between}#toast button{background:var(--ink);color:var(--paper);border:0;border-radius:4px;min-height:44px;padding:0 14px}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.22s}
 @media(prefers-reduced-motion:reduce){*,::view-transition-old(root),::view-transition-new(root){animation:none!important;transition:none!important}.par{transform:none}}
+.live{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:10px}.live>small{font:600 .875rem var(--mid);letter-spacing:.08em;color:var(--lime)}.live .st{font:400 1.625rem/1.1 var(--big)}.live dl{margin:0}.live p{margin:0}.live .btn{justify-self:start}.live.late .st,.live.bad .st{color:var(--hot)}
+.key{font:500 1rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+.live .clock{align-items:start}.live .clock i{align-self:center}

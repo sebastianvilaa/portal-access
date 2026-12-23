@@ -21,7 +21,7 @@ export const server = http.createServer(async (q, r) => {
         if (q.method === 'GET') { const x = await as(uid, 'select 1 from storage.objects where name=$1', [name]); if (!x.rowCount || !blobs.has(name)) return send(400, { error: 'not_found', message: 'Object not found' }); const b = blobs.get(name); r.writeHead(200, { 'content-type': b.type }); return r.end(b.data); }
         if (q.method === 'POST') { await as(uid, `insert into storage.objects(bucket_id,name) values('trip',$1)`, [name], { keep: true }); blobs.set(name, { type: q.headers['content-type'], data: body }); return send(200, {}); }
       }
-      if (p.startsWith('/rest/v1/rpc/')) { const f = id(p.split('/').pop()), b = j(), k = Object.keys(b); const x = await as(uid, `select ${f}(${k.map((n, i) => `${id(n)}=>$${i + 1}`)}) v`, Object.values(b), { keep: true }); return send(200, x.rows[0].v); }
+      if (p.startsWith('/rest/v1/rpc/')) { const f = id(p.split('/').pop()), b = j(), k = Object.keys(b); const x = await as(uid, `select ${f}(${k.map((n, i) => `${id(n)}=>$${i + 1}`)}) v`, Object.values(b).map(v => v && typeof v === 'object' ? JSON.stringify(v) : v), { keep: true }); return send(200, x.rows[0].v); }
       const t = id(p.split('/').pop()), args = [], cond = [];
       for (const [k, v] of u.searchParams) if (!['select', 'order', 'limit'].includes(k)) { if (v === 'is.null') cond.push(`${id(k)} is null`); else { args.push(v.replace(/^eq\./, '')); cond.push(`${id(k)}::text=$${args.length}`); } }
       const w = cond.length ? ' where ' + cond.join(' and ') : '', js = v => v && typeof v === 'object' ? JSON.stringify(v) : v;

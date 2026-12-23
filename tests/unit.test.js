@@ -34,3 +34,12 @@ test('documentos: un billete cubre varios vuelos y respeta quién viaja', () => 
   assert.deepEqual(n('2040-02-01T00:00:00Z'), ['v1', 'd1', 'd2']); assert.deepEqual(n('2040-03-01T11:00:00Z'), ['v1', 'd1', 'd2']); assert.deepEqual(n('2040-03-01T13:00:00Z'), ['v2', 'd1', 'd2']); assert.deepEqual(n('2040-03-03T00:00:00Z'), ['v3', 'd1']); assert.equal(n('2040-03-10T00:00:00Z'), null);
   assert.deepEqual(L.docGroups(docs, events, [{ id: 'a', name: 'A' }]).map(g => [g.name, g.items.map(i => i.docs.length)]), [['A', [2]], ['Generales', [1]]]); assert.equal(L.norm('Dublín'), 'dublin');
 });
+test('estado de vuelos: toma el tramo del día, conserva la hora local y marca demoras y datos viejos', async () => {
+  const { parse, url } = await import('../supabase/functions/vuelos/aviationstack.js'), { flightView } = await import('../js/logic.js');
+  const leg = (d, h, x = {}) => ({ flight_status: 'scheduled', flight: { iata: 'XX123' }, departure: { scheduled: `${d}T${h}:00+00:00`, estimated: `${d}T09:25:00+00:00`, delay: 25, terminal: '4S', gate: null }, arrival: { scheduled: `${d}T18:00:00+00:00`, baggage: 7 }, ...x });
+  const f = { code: 'XX123', day: '2040-03-02', starts: '09:00' }, r = parse({ data: [leg('2040-03-01', '09:00'), leg('2040-03-02', '09:00')] }, f);
+  assert.deepEqual(r.dep, { scheduled: '2040-03-02T09:00', estimated: '2040-03-02T09:25', actual: null, delay: 25, terminal: '4S', gate: null }); assert.equal(r.arr.belt, '7');
+  assert.equal(parse({ data: [leg('2040-03-01', '09:00')] }, f), null); assert.equal(parse({ error: {} }, f), null); assert.equal(parse({ data: [leg('2040-03-02', '09:00', { flight: { iata: 'YY1' } })] }, f), null);
+  assert.match(url('k', 'XX123'), /^https:/);
+  const v = flightView({ data: r, checked_at: '2040-03-02T08:00Z' }, new Date('2040-03-02T12:00Z')); assert.deepEqual([v.label, v.dep.time, v.dep.was, v.arr.was, v.old], ['Demorado 25 min', '09:25', '09:00', null, true]);
+});

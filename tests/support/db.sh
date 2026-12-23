@@ -13,6 +13,6 @@ sql() { psql -h /tmp -p 55432 -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 sql -d postgres -c "drop database if exists portal with (force)" -c "create database portal"
 sql -d postgres -c "drop role if exists anon" -c "drop role if exists authenticated" -c "drop role if exists service_role"
 sql -d portal -f "$root/tests/support/supabase-stub.sql"
-# push_cron depende de extensiones que solo están en Supabase.
-for m in "$root"/supabase/migrations/*.sql; do [[ $m == *_push_cron.sql ]] && continue; sql -d portal -1 -f "$m"; done
+# Los *_cron dependen de extensiones que solo están en Supabase.
+for m in "$root"/supabase/migrations/*.sql; do [[ $m == *_cron.sql ]] && continue; sql -d portal -1 -f "$m"; done
 sql -d portal -f "$root/tests/support/fixtures.sql"
