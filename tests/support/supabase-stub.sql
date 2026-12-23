@@ -12,3 +12,5 @@ alter table storage.objects enable row level security;
 grant select,insert,update,delete on storage.objects to anon, authenticated;
 alter default privileges in schema public grant all on tables to anon, authenticated;
 create table public.portal_content(id text primary key,title text,body jsonb);
+-- pg_net: en local solo hace falta que la llamada exista.
+create schema net; create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $$ select 1::bigint $$;

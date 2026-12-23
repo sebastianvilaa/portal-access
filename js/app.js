@@ -2,7 +2,7 @@ import { VERSION } from './config.js';
 import { auth, db, call, Offline, ApiError } from './api.js';
 import * as store from './store.js';
 import { S, me, settings, change, kv } from './store.js';
-import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed } from './ui.js';
+import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed, takenOn } from './ui.js';
 import * as V from './views.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
@@ -49,7 +49,7 @@ async function moreView(b, q) {
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
-  if (b === 'admin') return V.adminPage(...await Promise.all([pendingLog(), db.rpc('content_key_list', {}).catch(() => [])]));
+  if (b === 'admin') return V.adminPage(await pendingLog());
   offline = await store.offlineState();
   return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
 }
@@ -67,6 +67,7 @@ function pickCategory(a) {
 function hydrate() {
   main.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
   const g = $('.slides', main); if (g) slidesOf(g);
+  const fr = $('.fact-row', main); if (fr) factsOf(fr);
   const w = $('[data-wx]', main); if (w) weather(w);
   const m = $('#map', main); if (m) drawMap(m);
   const d = $('#pdf', main); if (d) openDoc(d);
@@ -79,6 +80,18 @@ function slidesOf(g) {
   g.querySelectorAll('img[data-src]').forEach(i => { seen.unobserve(i); show(i); });
   g.addEventListener('scroll', () => { const n = Math.min(dots.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth))); if (dots[n].classList.contains('on')) return; dots.forEach((d, i) => d.classList.toggle('on', i === n)); cap.textContent = dots[n].dataset.t; }, { passive: true });
 }
+/** Las curiosidades pasan solas cada 13 segundos, mientras se ven y nadie las toca. */
+let carousel = 0;
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches || sessionStorage.getItem('dato-pausa');
+function factsOf(r) {
+  const n = r.children.length, at = () => Math.round(r.scrollLeft / r.clientWidth), go = (i, behavior) => r.scrollTo({ left: i * r.clientWidth, behavior }); let hold = false, seenNow = false, touched = 0;
+  go(+(sessionStorage.getItem('dato') || 0) % n, 'instant'); showPause();
+  r.addEventListener('scroll', () => { const i = at(); sessionStorage.setItem('dato', i); const l = $('#fact-n'); if (l) l.textContent = `${i + 1} de ${n}`; }, { passive: true });
+  for (const t of ['pointerdown', 'focusin']) r.addEventListener(t, () => { hold = true; }); for (const t of ['pointerup', 'pointercancel', 'focusout']) r.addEventListener(t, () => { hold = false; touched = Date.now(); });
+  new IntersectionObserver(e => { seenNow = e.at(-1).isIntersecting; }, { threshold: 0.6 }).observe(r);
+  clearInterval(carousel); carousel = setInterval(() => { if (!r.isConnected) return clearInterval(carousel); if (seenNow && !hold && !document.hidden && !calm() && Date.now() - touched > 13000) go((at() + 1) % n, 'smooth'); }, 13000);
+}
+function showPause() { const b = $('[data-act=fact-pause]', main); if (!b) return; const off = !!calm(); b.innerHTML = String(icon(off ? 'play' : 'pause')); b.setAttribute('aria-label', off ? 'Pasar solas' : 'Pausar'); b.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches; }
 let ticking = false;
 addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
 addEventListener('hashchange', () => { closeSheet(); render(); });
@@ -110,7 +123,7 @@ async function openDoc(el) {
   } catch (e) { el.textContent = e instanceof Offline ? 'Este documento no está descargado y no hay conexión.' : 'No se pudo abrir el documento.'; }
 }
 async function sha(b) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join(''); }
-const pick = (accept, multiple = false) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click(); });
+const pick = (accept, multiple = false, camera = false) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (camera) i.capture = 'environment'; i.hidden = true; document.body.append(i); const end = l => { i.remove(); ok(l); }; i.onchange = () => end([...i.files]); i.oncancel = () => end([]); i.click(); });
 async function uploadDocs() {
   const r = { subidos: 0, repetidos: 0, nuevos: 0 };
   for (const f of await pick('application/pdf,image/jpeg,image/png,image/webp', true)) {
@@ -189,6 +202,23 @@ const ST = ['confirmado', 'planificado', 'opcional', 'libre', 'pendiente', 'canc
 const done = ok => toast(ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
 async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true); }
 async function photo(f) { if (!f) return {}; const path = `photos/${me().user_id}/${uuid()}.jpg`; return { path, blob: await shrink(f) }; }
+const quick = async o => { await store.quick(o, () => { if (!$('#sheet').open) render(true); }); render(true); };
+/** Ciudad donde estaba la familia ese día. En un día de traslado gana la de llegada. */
+const cityOn = day => S.cities.filter(c => c.arrives <= day && c.departs >= day).at(-1)?.id || '';
+const entry = (kind, more = {}) => ({ id: uuid(), kind, day: today(), city_id: here() || null, scope: scopeOf(more.city_id ?? here()), user_id: me().user_id, created_at: new Date().toISOString(), ...more });
+/** Quita algo de la bitácora y deja unos segundos para arrepentirse. */
+async function unmark(j, msg) { await quick({ op: 'delete', table: 'journal', match: { id: j.id } }); const { _local, ...row } = j; toast(msg, { label: 'Deshacer', ms: 6000, run: () => quick({ op: 'insert', table: 'journal', row }) }); }
+async function memories(camera) {
+  const l = await pick('image/*', !camera, camera); if (!l.length) return;
+  const items = await Promise.all(l.map(async f => { const day = await takenOn(f) || today(); return { f, day, city_id: cityOn(day) || (day === today() ? here() : '') || null }; }));
+  if (items.length === 1) return F.memory(entry('recuerdo', { day: items[0].day, city_id: items[0].city_id }), items[0].f);
+  const d = sheet(`Guardar ${items.length} fotos`, html`<div class="thumbs">${items.map(x => html`<figure><img src="${URL.createObjectURL(x.f)}" alt=""><figcaption>${[V.city(x.city_id)?.short, D.dayMonth(x.day)].filter(Boolean).join(' · ')}</figcaption></figure>`)}</div><p class="dim">Cada una se guarda con su fecha y ciudad. Después podés editarlas o sumarles una anécdota.</p><button class="btn wide">Guardar todas</button>`), b = $('.btn', d);
+  b.onclick = async () => {
+    b.disabled = true; let n = 0, bad = 0;
+    for (const x of items) { b.textContent = `Preparando ${++n} de ${items.length}`; try { const p = await photo(x.f); await store.quick({ op: 'insert', table: 'journal', row: entry('recuerdo', { day: x.day, city_id: x.city_id, scope: scopeOf(x.city_id), photo_path: p.path }), ...p }); } catch { bad++; } }
+    closeSheet(); render(true); toast(bad ? `Se guardaron ${n - bad} fotos. ${bad} no se pudieron leer.` : `${n} fotos guardadas.`);
+  };
+}
 const F = {
   event(e) {
     const d = e?.details || {}, v = { status: 'planificado', kind: 'actividad', day: today(), tz: V.city(here())?.tz, city_id: here(), ...e, asientos: d.asientos, equipaje: d.equipaje, terminal: d.terminal, notas: d.notas, salida_alojamiento: d.salida_alojamiento };
@@ -201,7 +231,15 @@ const F = {
   },
   lodging(l) { form('Alojamiento', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['status', 'Estado', 'select', ['confirmado', 'alternativa', 'pendiente', 'cancelado']], ['address', 'Dirección'], ['checkin_date', 'Entrada', 'date', true], ['checkin_time', 'Hora de entrada'], ['checkout_date', 'Salida', 'date', true], ['checkout_time', 'Hora de salida'], ['instructions', 'Cómo entrar', 'area'], ['contact', 'Contacto'], ['source', 'Fuente']], l || { status: 'confirmado', city_id: here() }, o => save('lodgings', { ...o, maps_query: o.address, scope: scopeOf(o.city_id) }, l)); },
   place(p) { form(p ? 'Editar lugar' : 'Sumar un lugar', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['category', 'Tipo', 'select', ['Descubrimiento', 'Restaurante', 'Pub', 'Café', 'Monumento', 'Museo', 'Mirador', 'Paseo', 'Compras', 'Otro']], ['note', '¿Por qué interesa?', 'area'], ['address', 'Dirección'], ['source_url', 'Enlace (https)', 'url'], ['photo', 'Foto', 'photo'], ...(p ? [] : [['gps', 'Guardar mi ubicación actual', 'check']])], p || { city_id: here() || S.cities[0]?.id }, async o => { const x = await photo(o.photo); delete o.photo; if (o.gps) { const g = await locate(); o.lat = g.lat; o.lng = g.lng; } delete o.gps; if (x.path) o.photo_path = x.path; await save('places', { ...o, scope: scopeOf(o.city_id), ...(p ? {} : { created_by: me().user_id }) }, p, x); }); },
-  memory(kind = 'recuerdo', base = {}) { form(kind === 'pinta' ? settings().pints || 'Registro voluntario' : kind === 'mision' ? 'Misión cumplida' : 'Guardar un recuerdo', [['photo', 'Foto (opcional)', 'photo'], ['body', kind === 'pinta' ? 'Comentario (opcional)' : 'Anécdota (opcional)', 'area'], ...(kind === 'pinta' ? [['place', 'Pub']] : []), ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true]], { day: today(), city_id: here(), ...base }, async o => { const x = await photo(o.photo); delete o.photo; if (kind === 'recuerdo' && !x.path && !o.body) throw Error('Agregá una foto o un texto.'); await save('journal', { ...base, ...o, kind, scope: scopeOf(o.city_id), user_id: me().user_id, photo_path: x.path || null, created_at: new Date().toISOString() }, null, x); }); },
+  /** Alta o edición de un recuerdo, una misión o una pinta. `first` es una foto ya elegida. */
+  memory(j, first = null) {
+    const fresh = !S.journal.some(x => x.id === j.id), pint = j.kind === 'pinta', title = pint ? settings().pints || 'Registro voluntario' : j.kind === 'mision' ? find('missions', j.mission_id)?.title || 'Misión' : fresh ? 'Guardar un recuerdo' : 'Editar el recuerdo';
+    form(title, [['photo', 'Foto (opcional)', 'photo'], ...(pint ? [['place', 'Pub (opcional)']] : []), ['body', 'Anécdota (opcional)', 'area'], ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true]], { ...j, photo: first }, async o => {
+      const x = await photo(o.photo); delete o.photo; if (x.path) o.photo_path = x.path;
+      if (j.kind === 'recuerdo' && !x.path && !j.photo_path && !o.body) throw Error('Agregá una foto o un texto.');
+      const row = { ...o, scope: scopeOf(o.city_id) }; await quick(fresh ? { op: 'insert', table: 'journal', row: { ...j, ...row }, ...x } : { op: 'update', table: 'journal', match: { id: j.id }, patch: row, ...x }); toast('Guardado.');
+    });
+  },
   expense(e) { form(e ? 'Editar gasto' : 'Registrar gasto', [['concept', 'Concepto', 'text', true], ['amount', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur], ['status', 'Estado', 'select', ['pagado', 'pendiente', 'estimado']], ['category', 'Categoría', 'select', ['Transporte', 'Alojamiento', 'Comida', 'Actividades', 'Compras', 'Otros']], ['city_id', 'Ciudad', 'select', cities()], ['paid_on', 'Fecha de pago', 'date'], ['due_on', 'Fecha de cobro prevista', 'date'], ['payer', 'Quién pagó'], ['usd_charged', 'USD realmente debitados', 'number'], ['refunded', 'Reintegrado (misma moneda)', 'number'], ['alternative', 'Es una alternativa: no sumar', 'check'], ['notes', 'Notas', 'area'], ['photo', 'Foto del comprobante', 'photo']], e || { currency: 'EUR', status: 'pagado', paid_on: D.localDay(), city_id: here(), category: 'Comida' }, async o => { const x = await photo(o.photo); delete o.photo; o.refunded ||= 0; if (x.path) o.photo_path = x.path; await save('expenses', { ...o, scope: e?.scope || (location.hash.includes('tramo=solo') ? 'solo' : scopeOf(o.city_id)) }, e, x); }); },
   doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
   receipt() { form('Agregar un comprobante', [['title', 'Qué es', 'text', true], ['photo', 'Foto', 'photo'], ['city_id', 'Ciudad', 'select', cities()]], { city_id: here() }, async o => { const x = await photo(o.photo); if (!x.path) throw Error('Falta la foto.'); done(await change({ op: 'insert', table: 'documents', row: { id: uuid(), title: o.title, city_id: o.city_id, kind: 'recibo', has_prices: true, scope: 'family', path: x.path, mime: 'image/jpeg', created_by: me().user_id }, ...x })); render(true); }); },
@@ -226,13 +264,30 @@ const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
   back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
-  update: checkUpdate, fact: () => { sessionStorage.setItem('dato', +(sessionStorage.getItem('dato') || 0) + 1); render(true); },
+  update: checkUpdate, 'fact-pause': () => { sessionStorage.getItem('dato-pausa') ? sessionStorage.removeItem('dato-pausa') : sessionStorage.setItem('dato-pausa', '1'); showPause(); },
   vote: async b => { const m = { place_id: b.id, user_id: me().user_id }, on = S.place_votes.some(v => v.place_id === m.place_id && v.user_id === m.user_id); const p = change(on ? { op: 'delete', table: 'place_votes', match: m } : { op: 'insert', table: 'place_votes', row: m }); render(true); await p; render(true); },
-  mission: async b => { const j = S.journal.find(x => x.mission_id === b.id && x.user_id === me().user_id); if (!j) return F.memory('mision', { mission_id: b.id, city_id: find('missions', b.id).city_id || here() }); if (await ask('¿Desmarcar la misión?', 'También se borra su foto de la bitácora.', 'Desmarcar')) A.drop({ t: 'journal', id: j.id }); },
+  mission: async b => {
+    const j = S.journal.find(x => x.mission_id === b.id && x.user_id === me().user_id);
+    if (j) { if (V.plain(j) || await ask('¿Quitar el sello?', 'También se quitan su foto y su anécdota.', 'Quitar')) await unmark(j, 'Sello quitado.'); return; }
+    const row = entry('mision', { mission_id: b.id, city_id: find('missions', b.id).city_id || here() || null }); await quick({ op: 'insert', table: 'journal', row });
+    $(`.tick[data-id="${CSS.escape(b.id)}"]`, main)?.classList.add('pop'); toast('¡Misión cumplida!', { label: 'Deshacer', ms: 6000, run: () => quick({ op: 'delete', table: 'journal', match: { id: row.id } }) });
+  },
+  'pint-add': async () => { const row = entry('pinta'); await quick({ op: 'insert', table: 'journal', row }); $('.counter output', main)?.classList.add('pop'); toast('¡Salud!', { label: 'Agregar foto o pub', ms: 6000, run: () => F.memory(find('journal', row.id) || row) }); },
+  'pint-less': async () => {
+    const l = S.journal.filter(x => x.kind === 'pinta' && x.user_id === me().user_id).sort((a, c) => String(c.created_at).localeCompare(String(a.created_at))), j = l.find(V.plain) || l[0]; if (!j) return;
+    if (V.plain(j) || await ask('¿Quitar la última?', 'También se quitan su foto y su anécdota.', 'Quitar')) await unmark(j, 'Pinta quitada.');
+  },
+  'edit-memory': b => F.memory(find('journal', b.id)), 'drop-memory': b => unmark(find('journal', b.id), 'Eliminado.'), shoot: () => memories(true), gallery: () => memories(false),
+  say: b => {
+    if (!window.speechSynthesis) return toast('Este teléfono no puede leer en voz alta.');
+    const u = new SpeechSynthesisUtterance(b.v), l = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(b.lang)); u.lang = { en: 'en-GB', fr: 'fr-FR', de: 'de-DE' }[b.lang] || b.lang; u.voice = l.find(v => v.lang.replace('_', '-') === u.lang) || l[0] || null; u.rate = 0.85;
+    u.onerror = e => { if (!['canceled', 'interrupted'].includes(e.error)) toast('No hay una voz instalada para este idioma.'); }; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  },
+  translate: () => { const t = $('#tr-text').value.trim(); if (!t) return $('#tr-text').focus(); window.open(`https://translate.google.com/?sl=es&tl=${$('#tr-to').value}&op=translate&text=${encodeURIComponent(t)}`, '_blank', 'noopener'); },
   del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },
   drop: async b => { done(await change({ op: 'delete', table: b.t, match: { id: b.id } })); render(true); },
   'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
-  'new-memory': b => F.memory('recuerdo', b.event ? { event_id: b.event, city_id: find('events', b.event)?.city_id } : {}), 'new-pint': () => F.memory('pinta'), 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
+  'new-memory': b => { const e = b.event && find('events', b.event); F.memory(entry('recuerdo', e ? { event_id: e.id, city_id: e.city_id || null, day: e.day <= today() ? e.day : today() } : {})); }, 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
   'new-receipt': () => F.receipt(), 'new-reminder': () => F.reminder(), 'link-member': () => F.link(), 'edit-member': b => F.member(V.person(b.id)), show: slides, nearby: b => nearby(b.city),
   'new-mission': () => form('Nueva misión', [['title', 'Misión', 'text', true], ['hint', 'Pista'], ['city_id', 'Ciudad', 'select', cities()], ['secret', 'Secreta hasta llegar a la ciudad', 'check']], {}, o => save('missions', { ...o, scope: scopeOf(o.city_id), position: 100 })),
   'edit-budget': b => { const x = S.budgets.find(y => y.scope === b.v); form('Presupuesto inicial', [['initial', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur]], x || { currency: 'USD' }, async o => { await change(x ? { op: 'update', table: 'budgets', match: { scope: b.v }, patch: o } : { op: 'insert', table: 'budgets', row: { scope: b.v, ...o } }); render(true); }); },
@@ -245,13 +300,8 @@ const A = {
     await store.sync(); render(true);
   },
   'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
-  'new-key': () => form('Clave para ChatGPT', [['until', 'Vence el', 'date', true]], { until: new Date(Date.now() + 200 * 864e5).toISOString().slice(0, 10) }, async o => {
-    const k = await db.rpc('content_key_create', { p_name: 'ChatGPT', p_until: o.until }); render(true);
-    setTimeout(() => sheet('Copiá la clave ahora', html`<p>Se muestra esta única vez. Pegala solo en la configuración de la acción de ChatGPT, nunca en un chat ni en Central.md.</p><p class="key">${k}</p><button class="btn wide" data-act="copy" data-v="${k}">Copiar clave</button>`));
-  }),
-  'revoke-key': async b => { if (await ask('¿Revocar la clave?', 'Deja de funcionar en el momento. Podés generar otra cuando quieras.', 'Revocar')) { await db.rpc('content_key_revoke', { p_id: b.id }); render(true); } },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
-  download: async b => { const p = $('progress', main), dl = $('#dl'); b.disabled = true; dl.textContent = 'Descargando…'; try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; dl.textContent = `Descargando: ${n} de ${t}.`; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
+  download: async b => { prefs.set({ mantener: true }); const p = $('progress', main), dl = $('#dl'); b.disabled = true; dl.textContent = 'Descargando…'; try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; dl.textContent = `Descargando: ${n} de ${t}.`; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
   retry: async b => { await store.retry(+b.n); render(true); }, discard: async b => { await store.discard(+b.n); await store.sync(); render(true); },
   code: async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet(d.passenger || d.title, html`<div id="code"></div>`); el.classList.add('full', 'white'); el.addEventListener('close', () => el.classList.remove('full', 'white'), { once: true }); await (await import('./pdf.js')).crop(f, d.code_box, $('#code')); navigator.wakeLock?.request('screen').catch(() => {}); },
   'mark-code': async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet('Marcá el código', html`<p class="dim">Tocá una esquina del código y después la opuesta.</p><div id="mark"></div>`); el.classList.add('full'); el.addEventListener('close', () => el.classList.remove('full'), { once: true }); const box = await (await import('./pdf.js')).mark(f, $('#mark')); closeSheet(); await save('documents', { code_box: box }, d); },
@@ -261,11 +311,13 @@ const A = {
   'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
   logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
 };
+let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote'];
 document.addEventListener('click', async e => {
   const r = e.target.closest('a[data-replace]'); if (r) { e.preventDefault(); location.replace(r.hash); return; }
   const k = e.target.closest('a[data-cat]'); if (k) { e.preventDefault(); return pickCategory(k); }
   const b = e.target.closest('[data-act]'); if (!b) return;
-  try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); }
+  const tap = b.dataset.act + (b.dataset.id || ''); if (running.has(tap) || (ONCE.includes(b.dataset.act) && tap === lastTap.k && e.timeStamp - lastTap.t < 400)) return; lastTap = { k: tap, t: e.timeStamp }; running.add(tap); // un doble toque cuenta una vez
+  try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); } finally { running.delete(tap); }
 });
 function searchDocs() { const l = $('#doc-list'); l.style.minHeight = Math.min(l.offsetHeight, innerHeight) + 'px'; l.innerHTML = String(html`${V.docList({ ...l.dataset, texto: $('#doc-q').value })}`); }
 document.addEventListener('input', e => { if (e.target.id === 'doc-q') searchDocs(); else if (e.target.closest('.conv')) fx(); });
@@ -274,6 +326,7 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.pref) prefs.set({ [t.dataset.pref]: t.value });
   if (t.dataset.flag) { const m = V.person(t.dataset.id); try { await db.update('members', { user_id: m.user_id }, { flags: { ...m.flags, [t.dataset.flag]: t.checked } }); await store.sync(); toast('Función actualizada.'); } catch { t.checked = !t.checked; toast('No se pudo cambiar. Revisá la conexión.'); } }
+  if ('keep' in t.dataset) { prefs.set({ mantener: t.checked }); if (t.checked) keepDownloaded().then(() => location.hash === '#/mas/offline' && render(true)); }
   if ('day' in t.dataset) { t.value ? sessionStorage.setItem('dia', t.value) : sessionStorage.removeItem('dia'); toast(t.value ? 'Simulando ese día. Mirá Inicio.' : 'Volviste a la fecha real.'); }
 });
 $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
@@ -283,8 +336,14 @@ function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildre
 function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; greet().catch(() => false).then(go => go || render()); }
 async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); gateOn(msg); }
 const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
+/** Con “Mantener viaje descargado”, trae en silencio los archivos que falten. */
+let fetching = null;
+const keepDownloaded = () => fetching ||= (async () => {
+  const st = await store.offlineState(); if (prefs.get().mantener === undefined && st.total && st.have >= st.total * 0.8) prefs.set({ mantener: true }); // ya lo había descargado
+  if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
+})().catch(() => {}).finally(() => { fetching = null; });
 async function refresh(first) {
-  try { await store.sync(); document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open) render(true); } else enter(); }
+  try { await store.sync(); document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open) render(true); } else enter(); keepDownloaded(); }
   catch (e) {
     if (e instanceof store.NoAccess) return leave(denied);
     if (!auth.user) return gateOn('Tu sesión venció. Ingresá de nuevo.');

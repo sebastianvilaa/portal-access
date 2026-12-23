@@ -32,7 +32,10 @@ export const loadCache = async () => { const c = await kv.get('snap'); if (c) S 
 export class NoAccess extends Error {}
 const missing = e => e instanceof ApiError && (e.status === 404 || ['42P01', 'PGRST205'].includes(e.code));
 
-export async function sync() {
+// Una sincronización por vez: un cambio hecho mientras se lee la base sigue en la cola y no se pierde de vista.
+let line = Promise.resolve();
+export const sync = () => line = line.catch(() => {}).then(pull);
+async function pull() {
   let members;
   try { members = await db.list('members', TABLES.members); }
   catch (e) {
@@ -69,7 +72,8 @@ export async function file(path) {
 }
 export async function fileUrl(path) { if (!urls.has(path)) urls.set(path, URL.createObjectURL(await file(path))); return urls.get(path); }
 export async function offlineState() { const have = new Set(await tx('blobs', 'readonly', s => s.getAllKeys())), all = paths(S); return { total: all.length, have: all.filter(p => have.has(k(p))).length }; }
-export async function downloadAll(progress) {
+/** Baja solo lo que falta. Los archivos ya guardados no se vuelven a pedir. */
+export async function downloadAll(progress = () => {}) {
   const all = paths(S); let done = 0, failed = 0;
   await navigator.storage?.persist?.();
   for (const p of all) { try { await file(p); } catch (e) { if (e instanceof Offline) throw e; failed++; } progress(++done, all.length); }
@@ -87,13 +91,23 @@ function apply(o) {
   if (o.op === 'update' && i >= 0) l[i] = { ...l[i], ...o.patch, _local: true };
   if (o.op === 'delete' && i >= 0) l.splice(i, 1);
 }
-/** Registra el cambio en el teléfono y lo envía cuando se puede. */
-export async function change(o) {
+/** Anota el cambio en el teléfono. */
+async function note(o) {
   if (o.blob) { await tx('blobs', 'readwrite', s => s.put(o.blob, k(o.path))); }
   const rec = { ...o, uid: auth.user.id, at: new Date().toISOString() }; delete rec.blob;
   await tx('outbox', 'readwrite', s => s.add(rec)); apply(rec); await kv.set('snap', S);
-  try { await flush(); await sync(); return true; } catch (e) { if (e instanceof Offline) return false; throw e; }
 }
+/** Registra el cambio y espera a que la base lo reciba. Devuelve false si quedó en el teléfono por falta de conexión. */
+export async function change(o) {
+  await note(o);
+  try { await sync(); return true; } catch (e) { if (e instanceof Offline) return false; throw e; }
+}
+/** Registra el cambio y sigue: la base se entera en segundo plano. Para los botones que tienen que responder al instante. */
+export async function quick(o, settled = () => {}) {
+  await note(o); const before = shape();
+  sync().then(() => { if (shape() !== before) settled(); }, () => {});
+}
+const shape = () => JSON.stringify(S, (key, v) => ['at', '_local', 'version', 'updated_at', 'created_at'].includes(key) ? undefined : v);
 let flushing = null;
 export const flush = () => flushing ||= run().finally(() => { flushing = null; });
 async function run() {

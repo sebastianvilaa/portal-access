@@ -1,59 +1,35 @@
-// Carga de contenido con una clave propia, que se genera y revoca en Laboratorio. Los permisos los aplica la base.
-const url = Deno.env.get('SUPABASE_URL')!, service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const head = { apikey: service, Authorization: `Bearer ${service}` };
+// Trae a la app un archivo que la base ya autorizó, desde un enlace temporal. La invoca solo la base, con su secreto.
+const url = Deno.env.get('SUPABASE_URL')!, service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, head = { apikey: service, Authorization: `Bearer ${service}` };
 const rpc = async (f: string, body: unknown) => {
   const r = await fetch(`${url}/rest/v1/rpc/${f}`, { method: 'POST', headers: { ...head, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const b = await r.json().catch(() => null);
-  return r.ok ? b : { ok: false, error: b?.message ?? `Error ${r.status}` };
+  if (!r.ok) throw new Error(`${f}: ${r.status}`);
+  const t = await r.text(); return t ? JSON.parse(t) : null;
 };
-const answer = (b: { ok?: boolean; error?: string }) => Response.json(b, { status: b?.ok ? 200 : b?.error === 'clave' ? 401 : 422 });
-const no = (error: string) => answer({ ok: false, error });
-const TYPES: Record<string, [string, number[]]> = { 'application/pdf': ['pdf', [0x25, 0x50, 0x44, 0x46]], 'image/jpeg': ['jpg', [0xff, 0xd8, 0xff]], 'image/png': ['png', [0x89, 0x50, 0x4e, 0x47]] };
-const MAX = 15 * 1024 * 1024;
-
-/** El archivo llega como referencia de ChatGPT o en base64. Solo se descarga desde el almacenamiento de OpenAI. */
-async function bytes(b: Record<string, any>) {
-  const ref = b.openaiFileIdRefs?.[0];
-  if (ref?.download_link) {
-    const u = new URL(ref.download_link);
-    if (u.protocol !== 'https:' || !u.hostname.endsWith('.oaiusercontent.com')) throw new Error('Origen de archivo no admitido');
-    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(25000) });
-    if (!r.ok) throw new Error('No se pudo descargar el archivo');
-    if (+(r.headers.get('content-length') ?? 0) > MAX) throw new Error('El archivo supera 15 MB');
-    return new Uint8Array(await r.arrayBuffer());
-  }
-  if (typeof b.archivo_base64 === 'string') return Uint8Array.from(atob(b.archivo_base64), c => c.charCodeAt(0));
-  throw new Error('Falta el archivo');
-}
-async function upload(key: string, b: Record<string, any>) {
-  if (typeof b.datos !== 'object' || !b.datos) return no('Faltan los datos del documento');
-  const data = await bytes(b); if (!data.length || data.length > MAX) return no('El archivo está vacío o supera 15 MB');
-  const type = Object.entries(TYPES).find(([, [, m]]) => m.every((x, i) => data[i] === x)); if (!type) return no('Solo se admiten PDF, JPG y PNG');
-  const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(x => x.toString(16).padStart(2, '0')).join('');
-  if (b.sha256 && b.sha256.toLowerCase() !== sha256) return no('La huella no coincide: el archivo llegó incompleto');
-  const first = await rpc('content_document', { p_key: key, p_doc: { id: b.id ?? null, sha256 } });
-  if (first?.accion !== 'subir') return answer({ ...first, ...(first?.ok ? { sha256 } : {}) });
-  const path = `docs/${crypto.randomUUID()}.${type[1][0]}`;
-  const r = await fetch(`${url}/storage/v1/object/trip/${path}`, { method: 'POST', headers: { ...head, 'Content-Type': type[0], 'x-upsert': 'false' }, body: data });
-  if (!r.ok) return no('No se pudo guardar el archivo');
-  const doc = await rpc('content_document', { p_key: key, p_doc: { id: first.id, sha256, path, mime: type[0], size: data.length, datos: b.datos, sin_importes_verificado: b.sin_importes_verificado === true } });
-  // Si la ficha no se guardó, el archivo recién subido no queda suelto.
-  if (!doc?.ok) await fetch(`${url}/storage/v1/object/trip/${path}`, { method: 'DELETE', headers: head });
-  return answer(doc?.ok ? { ...doc, sha256 } : doc);
-}
+const TYPES: [string, string, number[]][] = [['application/pdf', 'pdf', [0x25, 0x50, 0x44, 0x46]], ['image/jpeg', 'jpg', [0xff, 0xd8, 0xff]], ['image/png', 'png', [0x89, 0x50, 0x4e, 0x47]]];
+const HOSTS = /^([a-z0-9-]+\.dl\.dropboxusercontent\.com|upload\.wikimedia\.org)$/, MAX = 15 * 1024 * 1024;
 Deno.serve(async (req) => {
-  const key = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''; if (!/^viaje_[0-9a-f]{64}$/.test(key)) return answer({ ok: false, error: 'clave' });
+  const secret = req.headers.get('x-cron-secret') ?? '', { id } = await req.json().catch(() => ({}));
+  let job; try { job = secret && id ? await rpc('file_claim', { p_secret: secret, p_id: id }) : null; } catch { job = null; }
+  if (!job) return new Response('No autorizado', { status: 401 });
+  const done = (p_sha: string | null, more = {}) => rpc('file_done', { p_secret: secret, p_id: id, p_sha, ...more });
+  let path = '';
   try {
-    if (req.method === 'GET') {
-      const t = new URL(req.url).searchParams.get('tabla'), r = await rpc('content_call', { p_key: key, p_action: 'leer' });
-      if (!r.ok || !t) return answer(r);
-      return t in r.contenido ? answer({ ok: true, [t]: r.contenido[t] ?? [] } as { ok: boolean }) : no('Tabla no admitida');
-    }
-    if (req.method !== 'POST') return no('Método no admitido');
-    const b = await req.json();
-    if (b.accion === 'archivo') return await upload(key, b);
-    if (b.accion === 'conciliar') return answer(await rpc('content_reconcile', { p_key: key, p_ids: b.cambios ?? [] }));
-    if (['simular', 'aplicar', 'validar'].includes(b.accion)) return answer(await rpc('content_call', { p_key: key, p_action: b.accion, p_ops: b.operaciones ?? null }));
-    return no('Acción desconocida');
-  } catch (e) { return no((e as Error).message); }
+    const u = new URL(job.url); if (u.protocol !== 'https:' || !HOSTS.test(u.hostname)) throw new Error('Origen no admitido');
+    const r = await fetch(u, { redirect: 'error', headers: { 'User-Agent': 'content-loader/1.0' }, signal: AbortSignal.timeout(25000) });
+    if (!r.ok) throw new Error(`El enlace respondió ${r.status}`);
+    if (+(r.headers.get('content-length') ?? 0) > MAX) throw new Error('El archivo supera 15 MB');
+    const data = new Uint8Array(await r.arrayBuffer()), type = TYPES.find(([, , m]) => m.every((x, i) => data[i] === x));
+    if (!type || (job.kind === 'foto' && type[1] === 'pdf')) throw new Error(job.kind === 'foto' ? 'La foto tiene que ser JPG o PNG' : 'Solo se admiten PDF, JPG y PNG');
+    if (data.length > MAX) throw new Error('El archivo supera 15 MB');
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(x => x.toString(16).padStart(2, '0')).join('');
+    if (!(await done(sha))?.seguir) return new Response('Listo');
+    const to = job.kind === 'foto' ? `media/${job.data.scope}/${job.data.nombre}.${type[1]}` : `docs/${crypto.randomUUID()}.${type[1]}`;
+    const s = await fetch(`${url}/storage/v1/object/trip/${to}`, { method: 'POST', headers: { ...head, 'Content-Type': type[0], 'x-upsert': 'false' }, body: data });
+    if (!s.ok) throw new Error(s.status === 409 || s.status === 400 ? 'Ya existe un archivo con ese nombre' : `No se pudo guardar: ${s.status}`);
+    path = to;
+    const saved = await done(sha, { p_file: { path, mime: type[0], size: data.length } });
+    // Si la ficha se rechazó, el archivo recién subido no queda suelto.
+    if (saved?.ok === false) await fetch(`${url}/storage/v1/object/trip/${path}`, { method: 'DELETE', headers: head });
+  } catch (e) { await done(null, { p_error: (e as Error).message }).catch(() => {}); }
+  return new Response('Listo');
 });
