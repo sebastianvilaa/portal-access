@@ -19,3 +19,9 @@ test('totales: separa monedas, descuenta reintegros y excluye alternativas', () 
 test('conversión: usa el débito real y no inventa monedas', () => { const r = { EUR: 0.5, ARS: 1000 }; assert.equal(L.convert(10, 'EUR', 'ARS', r), 20000); assert.equal(L.convert(10, 'CHF', 'USD', r), null); assert.equal(L.usd({ amount: 10, currency: 'EUR', usd_charged: 21 }, r), 21); });
 test('funciones por persona', () => { assert.equal(L.feature({ role: 'family', flags: { x: false } }, { flags: { x: true } }, 'x'), false); assert.equal(L.feature({ role: 'family', flags: {} }, { flags: { x: true } }, 'x'), true); assert.equal(L.feature({ role: 'family' }, {}, 'x'), false); });
 test('las plantillas escapan todo', () => assert.equal(String(html`<b title="${'"x'}">${'<img onerror=1>'}</b>`), '<b title="&quot;x">&lt;img onerror=1&gt;</b>'));
+test('la copia sin importes solo aparece para quien no ve el original', async () => {
+  const { withoutCopies, COPY } = await import('../js/logic.js');
+  const original = { id: 'o', event_id: 'e', passenger: 'Uno', has_prices: true, source: 'x' }, copia = { id: 'c', event_id: 'e', passenger: 'Uno', has_prices: false, source: COPY }, otra = { ...copia, id: 'd', passenger: 'Dos' };
+  assert.deepEqual(withoutCopies([original, copia, otra]).map(d => d.id), ['o', 'd']);
+  assert.deepEqual(withoutCopies([copia, otra]).map(d => d.id), ['c', 'd']);
+});

@@ -46,3 +46,6 @@ export function usd(x, rates) {
 }
 export const feature = (me, settings, name) => me?.role === 'admin' || (me?.flags?.[name] ?? settings?.flags?.[name] ?? false);
 export const money = role => role === 'admin' || role === 'budget';
+/** Quien ve el original de un pasaje no necesita además su copia sin importes. */
+export const COPY = 'Copia sin importes';
+export const withoutCopies = docs => docs.filter(d => d.source !== COPY || !docs.some(o => o.has_prices && o.event_id === d.event_id && o.passenger === d.passenger));
