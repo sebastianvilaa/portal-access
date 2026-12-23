@@ -68,3 +68,15 @@ test('texto al doble y pantalla angosta sin desborde', async () => {
   const p = await open('admin', '2040-03-03T08:00:00Z', { viewport: { width: 320, height: 640 } }); await p.waitForSelector('.tl'); await p.addStyleTag({ content: 'html{font-size:200%}' });
   for (const h of ['#/inicio', '#/viaje', '#/evento/20000000-0000-4000-8000-000000000001', '#/docs', '#/mas/presupuesto', '#/mas/admin']) { await go(p, h); assert.deepEqual(await p.evaluate(() => document.documentElement.scrollWidth > 320 ? [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > 321 && !e.closest('.rail,.pills')).map(e => e.tagName + '.' + e.className).slice(0, 6) : []), [], h); } await p.context().close();
 });
+test('conversor en dos líneas, mapa ampliable y contador de descarga', async () => {
+  const p = await open('admin'); await p.waitForSelector('#tabs:not([hidden])');
+  await go(p, '#/mas/cambio'); const [amt, from, to] = await Promise.all(['#amt', '#from', '#to'].map(s => p.locator(s).boundingBox()));
+  assert.ok(from.y > amt.y + amt.height); assert.equal(from.y, to.y); assert.equal(amt.height, from.height); assert.equal(from.height, to.height);
+  await p.selectOption('#from', 'GBP'); assert.match(await text(p), /ARS/); assert.match(await text(p), /el que convierte no se divierte/); await p.screenshot({ path: shots + '/conversor.png' });
+  await go(p, '#/explorar'); const small = await p.locator('#map').boundingBox(); assert.ok(small.height >= 320);
+  await p.click('[aria-label="Ampliar el mapa"]'); const big = await p.locator('#map').boundingBox(); assert.deepEqual([big.x, big.y, big.width, big.height], [0, 0, 393, 852]); await p.screenshot({ path: shots + '/mapa-grande.png' });
+  await p.click('[aria-label="Achicar el mapa"]'); assert.equal((await p.locator('#map').boundingBox()).height, small.height); await p.screenshot({ path: shots + '/mapa.png' });
+  await go(p, '#/mas/offline'); await p.evaluate(() => { window.seen = []; new MutationObserver(() => { const t = document.querySelector('#dl')?.textContent; if (t) window.seen.push(t); }).observe(document.querySelector('#main'), { childList: true, subtree: true, characterData: true }); });
+  await p.click('[data-act="download"]'); await p.waitForFunction(() => window.seen.some(t => /Descargando: \d+ de \d+/.test(t))); await p.waitForFunction(() => !document.querySelector('[data-act="download"]').disabled);
+  await p.screenshot({ path: shots + '/descarga.png' }); assert.deepEqual(p.errs, []); await p.context().close();
+});
