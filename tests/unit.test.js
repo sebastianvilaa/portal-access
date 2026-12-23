@@ -40,6 +40,6 @@ test('estado de vuelos: toma el tramo del día, conserva la hora local y marca d
   const f = { code: 'XX123', day: '2040-03-02', starts: '09:00' }, r = parse({ data: [leg('2040-03-01', '09:00'), leg('2040-03-02', '09:00')] }, f);
   assert.deepEqual(r.dep, { scheduled: '2040-03-02T09:00', estimated: '2040-03-02T09:25', actual: null, delay: 25, terminal: '4S', gate: null }); assert.equal(r.arr.belt, '7');
   assert.equal(parse({ data: [leg('2040-03-01', '09:00')] }, f), null); assert.equal(parse({ error: {} }, f), null); assert.equal(parse({ data: [leg('2040-03-02', '09:00', { flight: { iata: 'YY1' } })] }, f), null);
-  assert.match(url('k', 'XX123'), /^https:/);
+  assert.match(url('k', 'XX123'), /^https:.*flight_iata=XX123/);
   const v = flightView({ data: r, checked_at: '2040-03-02T08:00Z' }, new Date('2040-03-02T12:00Z')); assert.deepEqual([v.label, v.dep.time, v.dep.was, v.arr.was, v.old], ['Demorado 25 min', '09:25', '09:00', null, true]);
 });

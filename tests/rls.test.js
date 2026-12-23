@@ -138,35 +138,38 @@ test('estado de vuelos: consulta solo cuando toca, respeta el tope y avisa cambi
   await denied(as(null, 'select * from flight_status'));
   for (const q of [`update flight_status set source='x'`, 'delete from flight_status', `insert into flight_status(event_id,scope,data,source) values('${V}','family','{}','x')`]) await denied(as(ids.admin, q));
 });
-test('clave de contenido: la crea solo el administrador, vence, se revoca y no sirve para nada más', async () => {
-  for (const u of [ids.family, ids.budget, ids.outsider, null]) for (const f of [`content_key_create('x',current_date+10)`, 'content_key_list()', `content_import('[]',true)`]) await denied(as(u, `select ${f}`));
-  const mk = async () => (await as(ids.admin, `select content_key_create('ChatGPT',current_date+10) v`, [], { keep: true })).rows[0].v, k = await mk(), run = async (key, a, ops) => (await pool.query('select content_call($1,$2,$3) v', [key, a, ops ? JSON.stringify(ops) : null])).rows[0].v;
-  assert.match(k, /^viaje_[0-9a-f]{64}$/); assert.equal((await pool.query('select count(*)::int n from private.content_keys where name like $1 or encode(hash,$2) like $1', [`%${k.slice(6, 30)}%`, 'escape'])).rows[0].n, 0);
-  for (const f of [`content_call('${k}','leer')`, `content_reconcile('${k}','{}')`, `content_document('${k}','{}')`]) for (const u of [ids.admin, null]) await denied(as(u, `select ${f}`));
-  assert.equal((await run('viaje_falsa', 'leer')).error, 'clave');
-  const c = (await run(k, 'leer')).contenido; assert.ok(c.events.length); for (const t of ['members', 'journal', 'settings', 'push_subscriptions']) assert.ok(!(t in c), t);
+test('carga de contenido: solo desde la base o el administrador, con vista previa, todo o nada', async () => {
+  const run = async (a, ops) => (await pool.query('select private.cargar($1,$2) v', [JSON.stringify(ops), a === 'simular'])).rows[0].v;
+  for (const f of [`content_import('[]',true)`, `private.cargar('[]')`, 'private.conciliar(null)', `private.archivo('x','{}')`]) for (const u of [ids.family, ids.budget, ids.outsider, null]) await denied(as(u, `select ${f}`));
+  for (const f of [`content_key_create('x',current_date+10)`, 'content_key_list()', `content_call('x','leer')`, `private.cargar('[]')`, `flight_secret('x')`, `file_claim('x',null)`, `file_done('x',null,'x')`]) await denied(as(ids.admin, `select ${f}`));
   const T = '20000000-0000-4000-8000-000000000003', ev = async () => (await pool.query('select * from events where id=$1', [T])).rows[0];
   const alta = { tabla: 'events', ref: 'tour-x', datos: { scope: 'family', city_id: 'uno', kind: 'tour', title: 'Tour X', status: 'planificado', day: '2040-03-04', starts: '10:00', tz: 'Europe/London', details: { notas: 'Hola' } } };
   const n = async () => (await pool.query('select count(*)::int n from events')).rows[0].n, n0 = await n();
-  const dry = await run(k, 'simular', [alta]); assert.equal(dry.ok, true, dry.error); assert.equal(dry.resultados[0].accion, 'alta'); assert.equal(await n(), n0);
-  const a = await run(k, 'aplicar', [alta]); assert.equal(await n(), n0 + 1); assert.equal((await run(k, 'aplicar', [alta])).resultados[0].accion, 'sin cambios'); assert.equal(await n(), n0 + 1);
-  const id = a.resultados[0].id, e = await run(k, 'aplicar', [{ tabla: 'events', id, version: 1, datos: { starts: '11:00', details: { terminal: '3' }, source: 'Correo' } }]); assert.equal(e.ok, true, e.error);
+  const dry = await run('simular', [alta]); assert.equal(dry.ok, true, dry.error); assert.equal(dry.resultados[0].accion, 'alta'); assert.equal(await n(), n0);
+  const a = await run('aplicar', [alta]); assert.equal(await n(), n0 + 1); assert.equal((await run('aplicar', [alta])).resultados[0].accion, 'sin cambios'); assert.equal(await n(), n0 + 1);
+  const id = a.resultados[0].id, e = await run('aplicar', [{ tabla: 'events', id, version: 1, datos: { starts: '11:00', details: { terminal: '3' }, source: 'Correo' } }]); assert.equal(e.ok, true, e.error);
   const r = (await pool.query('select * from events where id=$1', [id])).rows[0];
   assert.deepEqual([r.starts, r.previous.starts, r.details, r.version, r.sync_state], ['11:00', '10:00', { notas: 'Hola', terminal: '3' }, 2, 'conciliado']);
-  const bad = async (o, m) => { const x = await run(k, 'aplicar', [{ tabla: 'events', id: T, datos: { title: 'No debe quedar' } }, o]); assert.equal(x.ok, false); assert.match(x.error, m); assert.equal(x.indice, 1); assert.equal((await ev()).title, 'Tiempo libre'); };
+  const bad = async (o, m) => { const x = await run('aplicar', [{ tabla: 'events', id: T, datos: { title: 'No debe quedar' } }, o]); assert.equal(x.ok, false); assert.match(x.error, m); assert.equal(x.indice, 1); assert.equal((await ev()).title, 'Tiempo libre'); };
   await bad({ tabla: 'members', id: ids.family, datos: { role: 'admin' } }, /Tabla no admitida/); await bad({ tabla: 'settings', id: '1', datos: { data: {} } }, /Tabla no admitida/);
   await bad({ tabla: 'documents', id: '30000000-0000-4000-8000-000000000001', datos: { path: 'docs/c.pdf' } }, /Campo no admitido/);
   await bad({ tabla: 'documents', id: '30000000-0000-4000-8000-000000000002', reemplazar_pendiente: true, datos: { has_prices: false } }, /sin importes/);
   await bad({ tabla: 'events', id, version: 1, datos: { title: 'Vieja' } }, /versión actual es 2/); await bad({ tabla: 'cities', id: 'nueva', datos: { country: 'X' } }, /No existe la ciudad/);
   await bad({ tabla: 'events', id: '20000000-0000-4000-8000-000000000002', datos: { title: 'Pisa' } }, /sin conciliar/); // editado en una prueba anterior desde la app
-  const log = (await run(k, 'leer')).contenido.pendientes_de_conciliar.filter(x => x.id === '20000000-0000-4000-8000-000000000002').map(x => x.n); assert.ok(log.length);
-  assert.equal((await pool.query('select content_reconcile($1,$2) v', [k, log])).rows[0].v.conciliados, log.length);
-  assert.equal((await run(k, 'simular', [{ tabla: 'events', id: '20000000-0000-4000-8000-000000000002', datos: { title: 'Ya se puede' } }])).ok, true);
-  const doc = async d => (await pool.query('select content_document($1,$2) v', [k, d])).rows[0].v, h = 'd'.repeat(64);
-  assert.equal((await doc({ sha256: 'a'.repeat(64) })).accion, 'repetido'); const s = await doc({ sha256: h }); assert.equal(s.accion, 'subir');
-  assert.equal((await doc({ id: s.id, sha256: h, path: 'docs/z.pdf', mime: 'application/pdf', size: 9, datos: { scope: 'family', kind: 'reserva', title: 'Reserva Z' } })).ok, true);
-  assert.equal(await count(ids.family, 'documents', `id='${s.id}'`), 0); assert.equal(await count(ids.budget, 'documents', `id='${s.id}'`), 1); // con importes hasta que se verifique
-  const via = (await pool.query(`select distinct via from change_log where row_id=$1`, [id])).rows; assert.deepEqual(via, [{ via: 'ChatGPT' }]);
-  const kid = (await as(ids.admin, 'select content_key_list() v')).rows[0].v[0].id; await as(ids.admin, 'select content_key_revoke($1)', [kid], { keep: true }); assert.equal((await run(k, 'leer')).error, 'clave');
-  const k2 = await mk(); await pool.query('update private.content_keys set expires_at=now() where revoked_at is null'); assert.equal((await run(k2, 'leer')).error, 'clave');
+  const log = (await pool.query(`select id from change_log where reconciled_at is null and row_id='20000000-0000-4000-8000-000000000002'`)).rows.map(x => x.id); assert.ok(log.length);
+  assert.equal((await pool.query('select private.conciliar($1) v', [log])).rows[0].v, log.length);
+  assert.equal((await run('simular', [{ tabla: 'events', id: '20000000-0000-4000-8000-000000000002', datos: { title: 'Ya se puede' } }])).ok, true);
+  assert.deepEqual((await pool.query('select distinct via from change_log where row_id=$1', [id])).rows, [{ via: 'ChatGPT' }]);
+});
+test('archivos por enlace temporal: origen limitado, un solo uso, sin repetidos y con importes hasta revisar', async () => {
+  const s = await secret(), go = async (url, d, t = 'documento') => (await pool.query('select private.archivo($1,$2,$3) v', [url, d, t])).rows[0].v, url = 'https://uc1.dl.dropboxusercontent.com/cd/0/get/x/file';
+  const claim = async (j, k = s) => (await pool.query('select file_claim($1,$2) v', [k, j])).rows[0].v, done = async (j, sha, f = null) => (await pool.query('select file_done($1,$2,$3,$4) v', [s, j, sha, f])).rows[0].v, job = async j => (await pool.query('select state,url,result from private.file_jobs where id=$1', [j])).rows[0];
+  const d = { scope: 'family', kind: 'reserva', title: 'Reserva Z' }, f = { path: 'docs/z.pdf', mime: 'application/pdf', size: 9 };
+  for (const u of ['http://uc1.dl.dropboxusercontent.com/x', 'https://dl.dropboxusercontent.com.malo.test/x', 'https://malo.test/upload.wikimedia.org/']) await assert.rejects(go(u, d));
+  await assert.rejects(go(url, { ...d, path: 'docs/a.pdf' }), /Campo no admitido/); await assert.rejects(go(url, { nombre: '../x', scope: 'family' }, 'foto'), /nombre/);
+  const j = await go(url, d); await assert.rejects(claim(j, 'mal'), { code: '42501' }); assert.equal((await claim(j)).url, url); assert.equal(await claim(j), null); assert.equal((await job(j)).url, null);
+  assert.equal((await done(j, 'd'.repeat(64))).seguir, true); assert.equal((await done(j, 'd'.repeat(64), f)).ok, true); const r = await job(j); assert.equal(r.state, 'listo');
+  assert.deepEqual([await count(ids.family, 'documents', `id='${r.result.id}'`), await count(ids.budget, 'documents', `id='${r.result.id}'`)], [0, 1]);
+  const k = await go(url, d); await claim(k); assert.equal((await done(k, 'a'.repeat(64))).seguir, false); assert.equal((await job(k)).state, 'repetido');
+  const q = await go(url, { nombre: 'uno-9', scope: 'family' }, 'foto'); await claim(q); await done(q, 'e'.repeat(64)); await done(q, 'e'.repeat(64), { path: 'media/family/uno-9.jpg' }); assert.equal((await job(q)).result.path, 'media/family/uno-9.jpg');
 });

@@ -19,15 +19,21 @@ const ask = async (key: string, code?: string) => {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const key = Deno.env.get('AVIATIONSTACK_KEY'), secret = req.headers.get('x-cron-secret');
+  if (!key) return reply({ error: 'Falta la clave del servicio' }, secret ? 503 : 200);
   if (!secret) {
     const ok = await rpc('flight_test', {}, req.headers.get('authorization') ?? '', anon).catch(() => null);
     if (ok === null) return reply({ error: 'No autorizado' }, 401);
-    if (!key) return reply({ error: 'Falta la clave del servicio' });
     if (!ok) return reply({ error: 'Se alcanzó el tope de consultas' });
     const b = await ask(key); if (b.error) return reply({ error: `El servicio respondió: ${b.error}` });
     await rpc('flight_ready', {}); return reply({ ok: true });
   }
-  if (!key) return reply({ error: 'sin configurar' }, 503);
+  // Prueba manual desde la base, con el mismo secreto: muestra qué entiende la app de un vuelo cualquiera. No guarda nada.
+  const test = await req.json().catch(() => ({}));
+  if (test.probar) {
+    try { if (!await rpc('flight_secret', { p_secret: secret })) throw 0; } catch { return reply({ error: 'No autorizado' }, 401); }
+    const b = await ask(key, test.probar.code); if (b.error) return reply({ error: b.error });
+    await rpc('flight_ready', {}); return reply({ filas: b.data.length, crudo: b.data.slice(0, 2), leido: test.probar.code ? parse(b, test.probar) : null });
+  }
   let due; try { due = await rpc('flight_claim', { p_secret: secret }); } catch { return reply({ error: 'No autorizado' }, 401); }
   const out = [];
   for (const f of due ?? []) {
