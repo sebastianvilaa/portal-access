@@ -2,7 +2,7 @@ import { VERSION } from './config.js';
 import { auth, db, Offline, ApiError } from './api.js';
 import * as store from './store.js';
 import { S, me, settings, change, kv } from './store.js';
-import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink } from './ui.js';
+import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed } from './ui.js';
 import * as V from './views.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
@@ -25,6 +25,7 @@ async function render(keep = false) {
   else if (a === 'docs') v = V.docs(q);
   else if (a === 'doc') v = V.docPage(b);
   else if (a === 'mas') v = await moreView(b, q);
+  else if (a === 'bienvenida') v = V.welcome(await setup());
   else v = V.home();
   if (turn !== redraw) return;
   const draw = () => {
@@ -47,9 +48,10 @@ async function moreView(b, q) {
   if (b === 'presupuesto') { await Promise.race([loadRates(), new Promise(r => setTimeout(r, 1500))]); return V.budget(q, rates); }
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
+  if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
   if (b === 'admin') return V.adminPage(await pendingLog());
   offline = await store.offlineState();
-  return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Listo para usar sin conexión');
+  return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
 }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
 async function show(img) { try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); img.classList.add('in'); } catch { img.remove(); } }
@@ -138,6 +140,21 @@ async function importData() {
   await store.sync(); toast(`${n} registros procesados. Los que ya existían no se tocaron.`);
 }
 
+// ---------- Bienvenida ----------
+let prompt = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; if (route().p[0] === 'bienvenida') render(true); });
+addEventListener('appinstalled', () => { prompt = null; if (route().p[0] === 'bienvenida') render(true); });
+async function setup() {
+  const ua = navigator.userAgent, ios = /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); let push = 'none';
+  if ('PushManager' in window && 'Notification' in window) push = Notification.permission === 'denied' ? 'blocked' : Notification.permission === 'granted' && await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() ? 'on' : 'off';
+  return { installed: installed(), ios, samsung: /SamsungBrowser/.test(ua), canInstall: !!prompt, push, offline: await store.offlineState() };
+}
+/** La primera vez se muestra sola, salvo que ya esté instalada y con las notificaciones resueltas. */
+async function greet() {
+  if (prefs.get().bienvenida || S.legacy || route().p[0] !== 'inicio') return false;
+  const s = await setup(); if (s.installed && s.push !== 'off') { prefs.set({ bienvenida: 'lista' }); return false; }
+  location.replace('#/bienvenida'); return true;
+}
+
 // ---------- Avisos push ----------
 async function pushPanel() {
   if (!V.has('push') || !settings().vapid) return html`<p class="dim">Los recordatorios se ven acá al abrir la app.</p>`;
@@ -224,6 +241,8 @@ const A = {
   code: async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet(d.passenger || d.title, html`<div id="code"></div>`); el.classList.add('full', 'white'); el.addEventListener('close', () => el.classList.remove('full', 'white'), { once: true }); await (await import('./pdf.js')).crop(f, d.code_box, $('#code')); navigator.wakeLock?.request('screen').catch(() => {}); },
   'mark-code': async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet('Marcá el código', html`<p class="dim">Tocá una esquina del código y después la opuesta.</p><div id="mark"></div>`); el.classList.add('full'); el.addEventListener('close', () => el.classList.remove('full'), { once: true }); const box = await (await import('./pdf.js')).mark(f, $('#mark')); closeSheet(); await save('documents', { code_box: box }, d); },
   'save-doc': async b => { const d = find('documents', b.id), f = await store.file(d.path), name = `${d.title}.${d.path.split('.').pop()}`, F1 = new File([f], name, { type: f.type }); if (navigator.canShare?.({ files: [F1] })) { try { await navigator.share({ files: [F1] }); } catch { /* cancelado */ } return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); },
+  install: async () => { if (!prompt) return; prompt.prompt(); await prompt.userChoice; prompt = null; render(true); }, 'welcome-done': () => { prefs.set({ bienvenida: 'lista' }); location.replace('#/inicio'); },
+  'doc-kind': b => { const l = $('#doc-list'); l.dataset.tipo = b.v; document.querySelectorAll('[data-act=doc-kind]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === b.v))); searchDocs(); },
   'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
   logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
 };
@@ -233,10 +252,12 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); }
 });
-document.addEventListener('input', e => { if (e.target.closest('.conv')) fx(); });
+function searchDocs() { const l = $('#doc-list'); l.style.minHeight = Math.min(l.offsetHeight, innerHeight) + 'px'; l.innerHTML = String(html`${V.docList({ ...l.dataset, texto: $('#doc-q').value })}`); }
+document.addEventListener('input', e => { if (e.target.id === 'doc-q') searchDocs(); else if (e.target.closest('.conv')) fx(); });
+document.addEventListener('toggle', e => { if (e.target.matches?.('.city-docs') && !$('#doc-q').value && !$('#doc-list').dataset.tipo) sessionStorage.setItem('docs', JSON.stringify([...document.querySelectorAll('.city-docs[open]')].map(d => d.dataset.c))); }, true);
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset.filter) { const { q } = route(); t.value ? q.set(t.dataset.filter, t.value) : q.delete(t.dataset.filter); location.hash = '#/docs?' + q; }
+  if (t.dataset.pref) prefs.set({ [t.dataset.pref]: t.value });
   if (t.dataset.flag) { const m = V.person(t.dataset.id); try { await db.update('members', { user_id: m.user_id }, { flags: { ...m.flags, [t.dataset.flag]: t.checked } }); await store.sync(); toast('Función actualizada.'); } catch { t.checked = !t.checked; toast('No se pudo cambiar. Revisá la conexión.'); } }
   if ('day' in t.dataset) { t.value ? sessionStorage.setItem('dia', t.value) : sessionStorage.removeItem('dia'); toast(t.value ? 'Simulando ese día. Mirá Inicio.' : 'Volviste a la fecha real.'); }
 });
@@ -244,8 +265,8 @@ $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); 
 
 // ---------- Sesión ----------
 function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildren(); gate.hidden = false; $('#status').textContent = msg; document.title = 'Acceso privado'; }
-function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; render(); }
-async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); await auth.logout(); gateOn(msg); }
+function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; greet().catch(() => false).then(go => go || render()); }
+async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); gateOn(msg); }
 const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
 async function refresh(first) {
   try { await store.sync(); document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open) render(true); } else enter(); }

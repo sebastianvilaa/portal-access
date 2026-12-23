@@ -5,7 +5,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png', webmanifest: 'application/manifest+json' };
 export const blobs = new Map(); let ttl = 3600; export const setTtl = n => { ttl = n; };
 const who = r => { const t = (r.headers.authorization || '').replace('Bearer ', ''); const [u, exp] = t.split('|'); return Object.values(ids).includes(u) ? (+exp > Date.now() / 1000 ? u : 'expired') : null; };
-const session = u => ({ access_token: `${u}|${Math.floor(Date.now() / 1000) + ttl}`, refresh_token: 'r-' + u, expires_in: ttl, user: { id: u } });
+const session = u => ({ access_token: `${u}|${Math.floor(Date.now() / 1000) + ttl}`, refresh_token: 'r-' + u, expires_in: ttl, user: { id: u, email: 'family@example.test' } });
 const id = s => { if (!/^[a-z_0-9]+$/.test(s)) throw Error('id'); return s; };
 export const server = http.createServer(async (q, r) => {
   const u = new URL(q.url, 'http://x'), send = (c, b) => { r.writeHead(c, { 'content-type': 'application/json' }); r.end(b === undefined ? '' : JSON.stringify(b)); };
