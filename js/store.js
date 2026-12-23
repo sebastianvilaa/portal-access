@@ -13,7 +13,11 @@ async function tx(store, mode, f) {
 }
 const k = n => `${auth.user?.id}:${n}`;
 export const kv = { get: n => tx('kv', 'readonly', s => s.get(k(n))), set: (n, v) => tx('kv', 'readwrite', s => s.put(v, k(n))) };
+// Cada borrado abre una era nueva: una descarga que venía de antes no puede volver a escribir después de salir.
+let era = 0;
+const still = e => { if (e !== era) throw new Error('La sesión cambió.'); };
 export async function wipe() {
+  era++;
   for (const u of urls.values()) URL.revokeObjectURL(u);
   urls.clear(); S = blank();
   for (const s of ['kv', 'blobs', 'outbox']) await tx(s, 'readwrite', o => o.clear());
@@ -36,10 +40,10 @@ const missing = e => e instanceof ApiError && (e.status === 404 || ['42P01', 'PG
 let line = Promise.resolve();
 export const sync = () => line = line.catch(() => {}).then(pull);
 async function pull() {
-  let members;
+  const e0 = era; let members;
   try { members = await db.list('members', TABLES.members); }
   catch (e) {
-    if (!missing(e)) throw e;
+    still(e0); if (!missing(e)) throw e;
     const rows = await db.list('portal_content', 'select=id,title,body&order=id'); // base todavía sin migrar
     if (!rows.length) throw new NoAccess();
     S = { ...blank(), legacy: rows, at: new Date().toISOString() }; await kv.set('snap', S); return;
@@ -47,7 +51,7 @@ async function pull() {
   if (!members.some(m => m.user_id === auth.user.id)) { await wipe(); throw new NoAccess(); } // acceso revocado: no queda copia local
   await flush();
   const names = Object.keys(TABLES).filter(t => t !== 'members');
-  const got = await Promise.all(names.map(t => db.list(t, TABLES[t])));
+  const got = await Promise.all(names.map(t => db.list(t, TABLES[t]))); still(e0);
   const next = { ...blank(), members, at: new Date().toISOString() };
   names.forEach((t, i) => { next[t] = got[i]; });
   // Un documento que dejó de estar permitido tampoco queda en el teléfono.
@@ -56,7 +60,7 @@ async function pull() {
     const p = key.slice(key.indexOf(':') + 1);
     if (!key.startsWith(auth.user.id + ':') || (!allowed.has(p) && !(await queued()).some(o => o.path === p))) { await tx('blobs', 'readwrite', s => s.delete(key)); urls.delete(p); }
   }
-  S = next; for (const o of await queued()) apply(o);
+  const wait = await queued(); still(e0); S = next; for (const o of wait) apply(o);
   await kv.set('snap', S);
 }
 export const paths = s => [...new Set([
@@ -68,15 +72,15 @@ export const paths = s => [...new Set([
 const urls = new Map();
 export async function file(path) {
   const hit = await tx('blobs', 'readonly', s => s.get(k(path))); if (hit) return hit;
-  const b = await files.get(path); await tx('blobs', 'readwrite', s => s.put(b, k(path))).catch(() => {}); return b;
+  const e0 = era, b = await files.get(path); still(e0); await tx('blobs', 'readwrite', s => s.put(b, k(path))).catch(() => {}); return b;
 }
 export async function fileUrl(path) { if (!urls.has(path)) urls.set(path, URL.createObjectURL(await file(path))); return urls.get(path); }
 export async function offlineState() { const have = new Set(await tx('blobs', 'readonly', s => s.getAllKeys())), all = paths(S); return { total: all.length, have: all.filter(p => have.has(k(p))).length }; }
 /** Baja solo lo que falta. Los archivos ya guardados no se vuelven a pedir. */
 export async function downloadAll(progress = () => {}) {
-  const all = paths(S); let done = 0, failed = 0;
+  const all = paths(S), e0 = era; let done = 0, failed = 0;
   await navigator.storage?.persist?.();
-  for (const p of all) { try { await file(p); } catch (e) { if (e instanceof Offline) throw e; failed++; } progress(++done, all.length); }
+  for (const p of all) { try { await file(p); } catch (e) { if (e instanceof Offline) throw e; still(e0); failed++; } progress(++done, all.length); }
   return { total: all.length, failed };
 }
 

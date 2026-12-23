@@ -14,7 +14,9 @@ export const person = id => S.members.find(m => m.user_id === id);
 export const forced = () => admin() ? sessionStorage.getItem('dia') : null;
 export const now = () => L.phase(settings(), S.cities, new Date(), forced());
 const LABEL = { confirmado: 'Confirmado', planificado: 'Planificado · flexible', opcional: 'Opcional', libre: 'Tiempo libre', pendiente: 'Pendiente', cancelado: 'Cancelado' };
-export const pic = (path, cls = '', alt = '') => path ? html`<img class="pic ${cls}" data-src="${path}" alt="${alt}">` : '';
+/** pos: qué parte de la foto conviene ver cuando se recorta, por ejemplo "70% 40%". */
+export const pic = (path, cls = '', alt = '', pos = '') => path ? html`<img class="pic ${cls}" data-src="${path}" alt="${alt}"${/^\d{1,3}% \d{1,3}%$/.test(pos) ? raw(` style="object-position:${pos}"`) : ''}>` : '';
+const cover = c => pic(c?.cover_path, '', '', c?.editorial?.cover_pos);
 const dot = t => html`${t}<b class="dot">.</b>`;
 const empty = (t, d = '') => html`<div class="empty"><strong>${t}</strong><p>${d}</p></div>`;
 const head = (title, sub, back = true, act = '') => html`<header class="top">${back ? html`<button class="round" data-act="back" aria-label="Volver">${icon('back')}</button>` : html`<span class="gap"></span>`}<div><h1>${dot(title)}</h1>${sub ? html`<p>${sub}</p>` : ''}</div>${act || html`<span class="gap"></span>`}</header>`;
@@ -37,12 +39,12 @@ function before(p) {
   const first = S.cities[0], rest = S.cities.slice(1), all = S.guides.filter(g => g.kind === 'curiosidad'), turn = p.days % (all.length || 1), facts = [...all.slice(turn), ...all.slice(0, turn)];
   const prep = S.guides.filter(g => g.kind === 'preparativo'), due = prep.filter(g => g.body.dias >= p.days), upcoming = prep.filter(g => g.body.dias < p.days).sort((a, b) => b.body.dias - a.body.dias)[0];
   const nights = D.daysBetween(first.arrives, first.departs);
-  return html`<section class="cover">${pic(settings().hero || first.hero_path || first.cover_path, 'par')}<div class="shade"></div>
+  return html`<h1 class="vh">Inicio</h1><section class="cover">${pic(settings().hero || first.hero_path || first.cover_path, 'par')}<div class="shade"></div>
     <div class="cover-top">${brand()}${user()}</div>
     <div class="count"><p>${p.days === 1 ? 'FALTA' : 'FALTAN'}</p><strong data-count="${p.days}">${p.days}</strong><em>${p.days === 1 ? 'DÍA' : 'DÍAS'}</em>
       <div class="start">${icon('plane', 'ring')}<span>INICIO DEL VIAJE<b>${D.dayMonth(p.start)} ${p.start.slice(0, 4)}</b></span></div></div></section>
   <a class="first" href="#/ciudad/${first.id}"><span><small>PRIMER DESTINO</small><strong>${dot(first.name.toUpperCase())}</strong><small class="dates">${D.range(first.arrives, first.departs)} &nbsp;·&nbsp; ${nights} NOCHES</small></span>${icon('arrow', 'ring big')}</a>
-  <div class="rail" tabindex="0" aria-label="Destinos">${rest.map(c => html`<a class="card" href="#/ciudad/${c.id}">${pic(c.cover_path)}<span><strong>${c.short}</strong><small>${D.range(c.arrives, c.departs)}</small></span></a>`)}</div>
+  <div class="rail" tabindex="0" aria-label="Destinos">${rest.map(c => html`<a class="card" href="#/ciudad/${c.id}">${cover(c)}<span><strong>${c.short}</strong><small>${D.range(c.arrives, c.departs)}</small></span></a>`)}</div>
   <div class="pad">${facts.length ? html`<section class="facts" aria-label="Curiosidades"><div class="fact-row" tabindex="0">${facts.map(f => { const c = city(f.body.ciudad); return html`<article class="fact"><small>¿SABÍAS QUE…?${c ? ` · ${c.name.toUpperCase()}` : ''}</small><p>${f.body.texto}</p><div>${c ? html`<a href="#/ciudad/${c.id}">Conocer ${c.name}</a>` : ''}${f.source ? html`<a href="${f.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</div></article>`; })}</div>${facts.length > 1 ? html`<div class="fact-nav"><button class="round bare" data-act="fact-pause" aria-label="Pausar">${icon('pause')}</button><span id="fact-n">1 de ${facts.length}</span></div>` : ''}</section>` : ''}
     ${due.length || upcoming ? html`<section><h2 class="h">PREPARATIVOS</h2>${due.map(g => html`<div class="line"><i class="pt"></i><span><b>${g.title}</b><small>${g.body.detalle || ''}</small></span></div>`)}${upcoming ? html`<p class="dim">Próximo hito, a ${upcoming.body.dias} días: ${upcoming.title}</p>` : ''}</section>` : ''}</div>`;
 }
@@ -50,7 +52,7 @@ function before(p) {
 const land = c => c.country === c.name ? '' : c.country;
 const photos = c => c.editorial?.photos?.length ? c.editorial.photos : [{ path: c.hero_path || c.cover_path, credit: c.credit }].filter(p => p.path);
 /** Fotos de la ciudad: se deslizan hacia el costado. */
-const gallery = c => { const l = photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
+const gallery = c => { const l = photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name, p.pos)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
 const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
 function cityView(c, day, live) {
   const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
@@ -64,7 +66,7 @@ function cityView(c, day, live) {
     ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
-    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${pic(l.photo_path || c.cover_path)}</a>`)}
+    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${l.photo_path ? pic(l.photo_path) : cover(c)}</a>`)}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : story(c)}</div>`;
 }
 function story(c) {
@@ -88,7 +90,7 @@ export function trip(q) {
   return html`${head('VIAJE', cs.length ? D.range(cs[0].arrives, cs.at(-1).departs) : '', false, admin() ? add('new-event', 'Agregar al itinerario') : '')}
   <div class="pad">${solo ? html`<div class="tabs two"><a href="#/viaje" aria-current="${String(sc === 'family')}">EN FAMILIA</a><a href="#/viaje?tramo=solo" aria-current="${String(sc === 'solo')}">SOLO</a></div>` : ''}
   ${cs.map(c => { const t = S.events.filter(e => e.city_id === c.id && ['vuelo', 'tren', 'traslado'].includes(e.kind) && e.day <= c.arrives && e.status !== 'cancelado').sort(L.byTime); return html`${t.map(e => html`<a class="hop" href="#/evento/${e.id}">${icon(e.kind === 'vuelo' ? 'plane' : 'train')}<span><b>${e.title}</b><small>${D.dayMonth(e.day)} · ${e.starts ? `${e.starts}${e.ends ? ' → ' + e.ends : ''}` : 'horario por definir'}</small></span>${e.previous ? html`<em class="chip pendiente">Cambió</em>` : e.status !== 'confirmado' ? chip(e.status) : ''}</a>`)}
-    <a class="stop" href="#/ciudad/${c.id}">${pic(c.cover_path)}<span><strong>${dot(c.name.toUpperCase())}</strong><small>${D.range(c.arrives, c.departs)} · ${D.daysBetween(c.arrives, c.departs)} noches</small></span></a>`; })}
+    <a class="stop" href="#/ciudad/${c.id}">${cover(c)}<span><strong>${dot(c.name.toUpperCase())}</strong><small>${D.range(c.arrives, c.departs)} · ${D.daysBetween(c.arrives, c.departs)} noches</small></span></a>`; })}
   ${S.events.filter(e => !e.city_id && e.scope === sc).sort(L.byTime).map(e => html`<a class="hop" href="#/evento/${e.id}">${icon('plane')}<span><b>${e.title}</b><small>${D.dayMonth(e.day)} · ${e.starts || ''}${e.ends ? ' → ' + e.ends : ''}</small></span>${e.previous ? html`<em class="chip pendiente">Cambió</em>` : ''}</a>`)}</div>`;
 }
 export const cityPage = id => { const c = city(id); return c ? cityView(c, c.arrives, false) : gone(); };
@@ -98,19 +100,20 @@ const sync = r => r._local ? html`<p class="dim">Guardado en este teléfono, pen
 /** Estado informado por el proveedor. Siempre con fuente y hora, y nunca en lugar del horario oficial. */
 function live(e) {
   const f = S.flight_status.find(x => x.event_id === e.id), v = e.details?.en_vivo, link = v && /^https:/.test(v.enlace) ? html`<a class="btn ghost" href="${v.enlace}" target="_blank" rel="noopener">${v.nombre || 'Ver en vivo'}</a>` : '';
-  if (e.kind !== 'vuelo' || e.status !== 'confirmado') return link && html`<div class="row">${link}</div>`;
-  if (!f) return settings().vuelos || link ? html`<section class="live"><small>ESTADO DEL VUELO</small><p class="dim">${settings().vuelos ? 'Aparece acá desde 24 horas antes de salir.' : 'Consultalo en el sitio oficial el día del vuelo.'}</p>${link}</section>` : '';
-  const x = L.flightView(f), side = (t, p) => html`<div><small>${t}</small><strong>${p.time || '—'}</strong><small>${p.was ? html`<s>${p.was}</s> ` : ''}${p.real ? 'real' : p.was ? 'estimada' : ''}</small></div>`;
-  return html`<section class="live ${x.tone}"><small>ESTADO DEL VUELO</small><b class="st">${x.label}</b><div class="clock">${side('SALIDA', x.dep)}<i></i>${side('LLEGADA', x.arr)}</div>
-  <dl>${fact('Terminal', x.dep.terminal)}${fact('Puerta', x.dep.gate)}${fact('Terminal de llegada', x.arr.terminal)}${fact('Cinta de equipaje', x.arr.belt)}</dl>
-  <p class="dim">${f.source} · consultado el ${D.stamp(f.checked_at)}.${x.old ? ' Puede estar desactualizado.' : ''} Confirmalo en las pantallas del aeropuerto.</p>${link}</section>`;
+  const train = e.kind === 'tren', red = e.details?.tren?.red, on = train ? settings().trenes?.[red] : settings().vuelos, title = train ? 'ESTADO DEL TREN' : 'ESTADO DEL VUELO';
+  if (e.status !== 'confirmado' || !(train ? red : e.kind === 'vuelo')) return link && html`<div class="row">${link}</div>`;
+  if (!f) return on || link ? html`<section class="live"><small>${title}</small><p class="dim">${on ? `Aparece acá desde ${red === 'uk' ? '2 horas' : '24 horas'} antes de salir.` : `Consultalo en el sitio oficial el día del ${train ? 'viaje' : 'vuelo'}.`}</p>${link}</section>` : '';
+  const x = L.flightView(f, new Date(), train), side = (t, p) => html`<div><small>${t}</small><strong>${p.time || '—'}</strong><small>${p.was ? html`<s>${p.was}</s> ` : ''}${p.real ? 'real' : p.was ? 'estimada' : ''}</small></div>`;
+  return html`<section class="live ${x.tone}"><small>${title}</small><b class="st">${x.label}</b><div class="clock">${side('SALIDA', x.dep)}${x.arr.time ? html`<i></i>${side('LLEGADA', x.arr)}` : ''}</div>
+  <dl>${fact('Andén', x.dep.platform)}${fact('Andén de llegada', x.arr.platform)}${fact('Terminal', x.dep.terminal)}${fact('Puerta', x.dep.gate)}${fact('Terminal de llegada', x.arr.terminal)}${fact('Puerta de llegada', x.arr.gate)}${fact('Cinta de equipaje', x.arr.belt)}</dl>
+  <p class="dim">${f.source} · consultado el ${D.stamp(f.checked_at)}.${x.old ? ' Puede estar desactualizado.' : ''} Confirmalo en las pantallas ${train ? 'de la estación' : 'del aeropuerto'}.</p>${link}</section>`;
 }
 export function eventPage(id) {
   const e = S.events.find(x => x.id === id); if (!e) return gone();
   const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = L.docsFor(e, tickets()), c = city(e.city_id);
   const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null;
   return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
-  <section class="hero low">${pic(d.foto || c?.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
+  <section class="hero low">${d.foto ? pic(d.foto) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
   <div class="pad">${chip(e.status)}
   ${e.previous ? html`<div class="alert"><b>Cambió el horario</b><p><s>${e.previous.starts}${e.previous.ends ? ' → ' + e.previous.ends : ''}</s> &nbsp; <strong>${e.starts}${e.ends ? ' → ' + e.ends : ''}</strong></p><small>${e.previous.source || ''}</small></div>` : ''}
   ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
@@ -123,7 +126,7 @@ export function eventPage(id) {
 export function lodgingPage(id) {
   const l = S.lodgings.find(x => x.id === id); if (!l) return gone(); const c = city(l.city_id);
   return html`${head('ALOJAMIENTO', c.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
-  <section class="hero low">${pic(l.photo_path || c.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${l.name}</strong></div></section><div class="pad">${l.status !== 'confirmado' ? html`<span class="chip pendiente">${l.status}</span>` : ''}
+  <section class="hero low">${l.photo_path ? pic(l.photo_path) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${l.name}</strong></div></section><div class="pad">${l.status !== 'confirmado' ? html`<span class="chip pendiente">${l.status}</span>` : ''}
   <div class="clock"><div><small>CHECK-IN</small><strong>${l.checkin_time || '—'}</strong><small>${D.dayMonth(l.checkin_date)}</small></div><i></i><div><small>CHECK-OUT</small><strong>${l.checkout_time || '—'}</strong><small>${D.dayMonth(l.checkout_date)}</small></div></div>
   <dl>${fact('Dirección', l.address || 'Por confirmar')}${fact('Cómo entrar', l.instructions)}${fact('Contacto', l.contact)}${fact('Fuente', l.source)}</dl>
   <div class="row"><a class="btn" href="${gdir(l.maps_query || l.address || l.name + ', ' + c.name)}" target="_blank" rel="noopener">${icon('nav')} Volver al alojamiento</a>${l.address ? html`<button class="btn ghost" data-act="copy" data-v="${l.address}">Copiar dirección</button>` : ''}</div>${sync(l)}</div>`;
@@ -143,7 +146,7 @@ export const placeList = l => l.length ? l.map(placeRow) : empty('Todavía no ha
 export const placeRow = (p, extra) => { const v = S.place_votes.filter(x => x.place_id === p.id), mine = v.some(x => x.user_id === me().user_id); return html`<div class="place"><a href="#/lugar/${p.id}">${pic(p.photo_path)}<span><small class="lime">${p.category}</small><b>${p.name}</b><small>${typeof extra === 'string' ? extra : p.note || ''}</small><small class="who">${v.map(x => person(x.user_id)?.initials).filter(Boolean).join(' · ')}</small></span></a><button class="round ${mine ? 'on' : ''}" data-act="vote" data-id="${p.id}" aria-pressed="${String(mine)}" aria-label="Quiero ir a ${p.name}">${icon('star')}</button></div>`; };
 export function placePage(id) {
   const p = S.places.find(x => x.id === id); if (!p) return gone(); const c = city(p.city_id), v = S.place_votes.filter(x => x.place_id === id).map(x => person(x.user_id)?.display_name).filter(Boolean), mine = p.created_by === me().user_id || admin();
-  return html`${head(p.category.toUpperCase(), c.name, true, mine ? html`<button class="round" data-act="edit-place" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<section class="hero low">${pic(p.photo_path || c.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${p.name}</strong></div></section>
+  return html`${head(p.category.toUpperCase(), c.name, true, mine ? html`<button class="round" data-act="edit-place" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<section class="hero low">${p.photo_path ? pic(p.photo_path) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${p.name}</strong></div></section>
   <div class="pad">${p.note ? html`<p class="lead">${p.note}</p>` : ''}<dl>${fact('Dirección', p.address)}${fact('Quieren ir', v.join(', '))}${fact('Lo sumó', person(p.created_by)?.display_name)}${fact('Dato revisado', p.source_date && D.dayMonth(p.source_date) + ' ' + p.source_date.slice(0, 4))}</dl><p class="dim">Horarios sin verificar: consultalos antes de ir.</p>
   <div class="row"><a class="btn" href="${gmap([p.name, p.address || c.name].join(', '))}" target="_blank" rel="noopener">${icon('pin')} Google Maps</a>${p.source_url ? html`<a class="btn ghost" href="${p.source_url}" target="_blank" rel="noopener">Fuente</a>` : ''}${mine ? html`<button class="btn ghost" data-act="del" data-t="places" data-id="${id}">Eliminar</button>` : ''}</div></div>`;
 }
@@ -187,7 +190,7 @@ export function docPage(id) {
 const item = (h, i, t, s) => html`<a class="line" href="#/mas/${h}">${icon(i, 'lime')}<span><b>${t}</b><small>${s}</small></span>${icon('next')}</a>`;
 const widget = (h, cls, label, big, sub, extra = '') => html`<a class="w ${cls}" href="#/mas/${h}">${extra}<small>${label}</small><strong>${big}</strong><span>${sub}</span></a>`;
 export function more(state, r) {
-  const p = prefs.get(), from = p.from || 'EUR', to = p.to || 'ARS', v = L.convert(1, from, to, r?.rates), done = new Set(S.journal.filter(j => j.kind === 'mision').map(j => j.mission_id)).size, pints = S.journal.filter(j => j.kind === 'pinta').length, mem = S.journal.filter(j => ['recuerdo', 'descubrimiento'].includes(j.kind)), last = mem.find(j => j.photo_path)?.photo_path || S.cities[0]?.cover_path;
+  const p = prefs.get(), from = p.from || 'EUR', to = p.to || 'ARS', v = L.convert(1, from, to, r?.rates), done = new Set(S.journal.filter(j => j.kind === 'mision').map(j => j.mission_id)).size, pints = S.journal.filter(j => j.kind === 'pinta').length, mem = S.journal.filter(j => ['recuerdo', 'descubrimiento'].includes(j.kind)), last = mem.find(j => j.photo_path)?.photo_path || settings().recuerdos || S.cities[0]?.cover_path;
   return html`${head('MÁS', '', false)}<div class="pad"><div class="widgets">
   ${has('herramientas') ? widget('cambio', 'wide lime-w', 'CONVERSOR', v == null ? `${from} a ${to}` : `1 ${from} = ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: v < 10 ? 3 : 0 }).format(v)} ${to}`, r ? `Tipo del ${r.date}` : 'Euros, libras, francos, dólares y pesos', icon('swap')) : ''}
   ${has('juegos') ? html`${widget('pintas', '', (settings().pints || 'Registro voluntario').toUpperCase(), pints, pints === 1 ? 'pinta en familia' : 'pintas en familia', icon('pint'))}${widget('misiones', '', 'PASAPORTE DE AVENTURAS', html`${done}<em>/${S.missions.length}</em>`, 'misiones cumplidas', icon('check'))}` : ''}
@@ -198,7 +201,7 @@ export function more(state, r) {
   ${admin() ? html`<a class="lab" href="#/mas/admin">Laboratorio y administración</a>` : ''}</div>`;
 }
 const ROLE = { admin: 'Administrador', budget: 'Familia y presupuesto familiar', family: 'Familia' };
-export function account(email) { return html`${head('MI CUENTA')}<div class="pad"><dl>${fact('Nombre', me()?.display_name)}${fact('Correo', email)}${fact('Permiso', ROLE[me()?.role])}</dl><button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="dim">Al salir se borra la copia del viaje guardada en este teléfono.</p>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}</p>` : ''}</div>`; }
+export function account(email) { return html`${head('MI CUENTA')}<div class="pad"><dl>${fact('Nombre', me()?.display_name)}${fact('Correo', email)}${fact('Permiso', ROLE[me()?.role])}</dl><button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="dim">Al salir se borra la copia del viaje guardada en este teléfono.</p>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}${settings().recuerdos_credit ? html`<br>Foto de recuerdos: ${settings().recuerdos_credit}` : ''}</p>` : ''}</div>`; }
 export const CUR = { EUR: '🇪🇺', GBP: '🇬🇧', CHF: '🇨🇭', USD: '🇺🇸', ARS: '🇦🇷' };
 const curOpt = s => Object.entries(CUR).map(([c, flag]) => html`<option value="${c}" ${c === s ? raw('selected') : ''}>${flag} ${c}</option>`);
 export function preferences() { const p = prefs.get(); return html`${head('PREFERENCIAS')}<div class="pad"><h2 class="h">CONVERSOR</h2><div class="conv two"><label>De<select data-pref="from">${curOpt(p.from || 'EUR')}</select></label><label>A<select data-pref="to">${curOpt(p.to || 'ARS')}</select></label></div><p class="dim">Se abre siempre con estas monedas. Se guardan solo en este teléfono.</p><h2 class="h">INSTALACIÓN</h2><a class="btn ghost wide" href="#/bienvenida">Instalar y activar notificaciones</a></div>`; }
@@ -263,7 +266,7 @@ export function budget(q, r) {
   return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
   ${[['pagado', 'PAGADO'], ['pendiente', 'PENDIENTE DE COBRO'], ['estimado', 'ESTIMADO']].map(([s, n]) => html`<section class="total ${s}"><small>${n}</small>${Object.entries(t[s]).map(([c, v]) => html`<strong>${fmt(v, c)}</strong>`)}${Object.keys(t[s]).length ? '' : html`<strong>—</strong>`}</section>`)}
   <p class="dim">${r ? `Total de referencia: ${fmt(all.v, 'USD')}${all.miss ? ` (${all.miss} sin tipo de cambio)` : ''}, con el tipo del ${r.date}. No es el débito real.` : 'Sin tipo de cambio guardado: no se muestra un total en dólares.'}</p>
-  ${b?.initial ? html`<div class="kv"><dt>Presupuesto inicial</dt><dd>${fmt(b.initial, b.currency)}</dd></div>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
+  ${b?.initial ? html`<dl>${fact('Presupuesto inicial', fmt(b.initial, b.currency))}</dl>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
   ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)} · ${fmt(e.amount, e.currency)}</small></span></div>`)}` : ''}
   ${r && live.length ? html`<h2 class="h">POR CATEGORÍA <small>USD de referencia</small></h2>${bars('category', x => x)}<h2 class="h">POR CIUDAD <small>USD de referencia</small></h2>${bars('city_id', x => city(x)?.name || 'General')}` : ''}
   <h2 class="h">MOVIMIENTOS</h2>${l.map(e => html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer, e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${fmt(e.amount, e.currency)}<small>${e.status}</small></b></button>`)}</div>`;
@@ -277,6 +280,7 @@ export function adminPage(log) {
   <button class="btn ghost wide" data-act="link-member">Vincular una cuenta</button><p class="dim">Primero creá la cuenta en Supabase, en Authentication › Users. Después vinculala acá: queda sin acceso hasta que la habilites.</p>
   <h2 class="h">CONTENIDO</h2><div class="row"><button class="btn ghost" data-act="new-event">Actividad o traslado</button><button class="btn ghost" data-act="new-lodging">Alojamiento</button><button class="btn ghost" data-act="upload-docs">Documentos</button><button class="btn ghost" data-act="upload-media">Portadas</button><button class="btn ghost" data-act="import">Importar datos</button></div>
   <h2 class="h">ESTADO DE VUELOS</h2><p class="dim">${settings().vuelos ? 'El servicio responde. Se consulta solo, desde 24 horas antes de cada vuelo.' : 'Todavía sin conectar.'}</p><button class="btn ghost" data-act="test-flights">Probar el servicio</button>
+  <h2 class="h">ESTADO DE TRENES</h2><p class="dim">${[['uk', 'Reino Unido'], ['ch', 'Suiza'], ['fr', 'Francia']].map(([k, n]) => `${n}: ${settings().trenes?.[k] ? 'conectado' : 'sin conectar'}`).join(' · ')}. Se consulta solo, cerca de cada salida.</p>
   <h2 class="h">PROBAR OTRO DÍA</h2><label class="sel">Ver la app como si fuera otro día<input type="date" data-day value="${forced() || ''}"></label>
   <h2 class="h">PARA CONCILIAR</h2><p class="dim">Cambios hechos en la app que todavía no se pasaron al documento maestro.</p>${log.length ? html`${log.map(c => html`<div class="alert"><b>${{ INSERT: 'Alta', UPDATE: 'Edición', DELETE: 'Baja' }[c.action]} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept}</b><p>${diff(c)}</p><small>${person(c.by_user)?.display_name || ''} · ${D.stamp(c.at)}</small><div class="row"><button class="btn ghost" data-act="reconcile" data-n="${c.id}">Ya está en el maestro</button></div></div>`)}<button class="btn ghost wide" data-act="copy-log">Copiar resumen</button>` : html`<p class="dim">No hay cambios pendientes.</p>`}</div>`;
 }
