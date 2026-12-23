@@ -1,0 +1,12 @@
+{
+  "name": "portal-access",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db": "bash tests/support/db.sh",
+    "test": "npm run db && node --test tests/unit.test.js tests/rls.test.js",
+    "e2e": "npm run db && node --test tests/e2e.test.js",
+    "serve": "node tests/support/server.js"
+  },
+  "devDependencies": { "pg": "^8.16.0" }
+}

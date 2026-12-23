@@ -1,0 +1,221 @@
+import { html, icon, raw } from './ui.js';
+import * as D from './dates.js';
+import * as L from './logic.js';
+import { S, me, settings } from './store.js';
+
+export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
+export const has = n => L.feature(me(), settings(), n);
+export const admin = () => me()?.role === 'admin';
+export const pays = () => L.money(me()?.role);
+export const city = id => S.cities.find(c => c.id === id);
+export const person = id => S.members.find(m => m.user_id === id);
+export const forced = () => admin() ? sessionStorage.getItem('dia') : null;
+export const now = () => L.phase(settings(), S.cities, new Date(), forced());
+const LABEL = { confirmado: 'Confirmado', planificado: 'Planificado · flexible', opcional: 'Opcional', libre: 'Tiempo libre', pendiente: 'Pendiente', cancelado: 'Cancelado' };
+export const pic = (path, cls = '', alt = '') => path ? html`<img class="pic ${cls}" data-src="${path}" alt="${alt}">` : '';
+const dot = t => html`${t}<b class="dot">.</b>`;
+const empty = (t, d = '') => html`<div class="empty"><strong>${t}</strong><p>${d}</p></div>`;
+const head = (title, sub, back = true, act = '') => html`<header class="top">${back ? html`<button class="round" data-act="back" aria-label="Volver">${icon('back')}</button>` : html`<span class="gap"></span>`}<div><h1>${dot(title)}</h1>${sub ? html`<p>${sub}</p>` : ''}</div>${act || html`<span class="gap"></span>`}</header>`;
+const add = (what, label) => html`<button class="round" data-act="${what}" aria-label="${label}">${icon('plus')}</button>`;
+const chip = s => html`<span class="chip ${s}">${LABEL[s] || s}</span>`;
+export const alerts = () => S.reminders.filter(r => new Date(r.fires_at) <= new Date()).reverse();
+const unread = () => alerts().some(r => r.fires_at > (localStorage.getItem('avisos') || ''));
+const user = () => html`<div class="user"><a class="round bare" href="#/mas/avisos" aria-label="Avisos${unread() ? ', hay nuevos' : ''}">${icon('bell')}${unread() ? html`<i class="ping"></i>` : ''}</a><a class="avatar" href="#/mas" aria-label="Tu perfil">${me()?.initials}</a></div>`;
+const brand = () => { const b = settings().brand || ['VIAJE', '']; return html`<div class="brand"><strong>${b[0]}<em>${b[1]}</em></strong><small>${settings().tagline || ''}</small></div>`; };
+
+// ---------- Inicio ----------
+export function home() {
+  const p = now();
+  if (p.name === 'vacio') return html`<div class="pad">${head('Hola', '', false)}${empty('Todavía no hay un viaje cargado', admin() ? 'Cargá las ciudades desde Más › Administración.' : 'Va a aparecer acá apenas esté listo.')}</div>`;
+  if (p.name === 'antes') return before(p);
+  if (p.name === 'despues') return after();
+  return p.city ? cityView(p.city, p.day, true) : cityView(S.cities[0], p.day, true);
+}
+function before(p) {
+  const first = S.cities[0], rest = S.cities.slice(1), facts = S.guides.filter(g => g.kind === 'curiosidad'), f = facts[p.days % (facts.length || 1)];
+  const prep = S.guides.filter(g => g.kind === 'preparativo'), due = prep.filter(g => g.body.dias >= p.days), upcoming = prep.filter(g => g.body.dias < p.days).sort((a, b) => b.body.dias - a.body.dias)[0];
+  const nights = D.daysBetween(first.arrives, first.departs);
+  return html`<section class="cover">${pic(settings().hero || first.hero_path || first.cover_path, 'par')}<div class="shade"></div>
+    <div class="cover-top">${brand()}${user()}</div>
+    <div class="count"><p>${p.days === 1 ? 'FALTA' : 'FALTAN'}</p><strong data-count="${p.days}">${p.days}</strong><em>${p.days === 1 ? 'DÍA' : 'DÍAS'}</em>
+      <div class="start">${icon('plane', 'ring')}<span>INICIO DEL VIAJE<b>${D.dayMonth(p.start)} ${p.start.slice(0, 4)}</b></span></div></div></section>
+  <a class="first" href="#/ciudad/${first.id}"><span><small>PRIMER DESTINO</small><strong>${dot(first.name.toUpperCase())}</strong><small class="dates">${D.range(first.arrives, first.departs)} &nbsp;·&nbsp; ${nights} NOCHES</small></span>${icon('arrow', 'ring big')}</a>
+  <div class="rail" tabindex="0" aria-label="Destinos">${rest.map(c => html`<a class="card" href="#/ciudad/${c.id}">${pic(c.cover_path)}<span><strong>${c.short}</strong><small>${D.range(c.arrives, c.departs)}</small></span></a>`)}</div>
+  <div class="pad">${f ? html`<section class="fact"><small>MIENTRAS TANTO</small><p>${f.body.texto}</p>${f.source ? html`<a href="${f.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</section>` : ''}
+    ${due.length || upcoming ? html`<section><h2 class="h">PREPARATIVOS</h2>${due.map(g => html`<div class="line"><i class="pt"></i><span><b>${g.title}</b><small>${g.body.detalle || ''}</small></span></div>`)}${upcoming ? html`<p class="dim">Próximo hito, a ${upcoming.body.dias} días: ${upcoming.title}</p>` : ''}</section>` : ''}
+    ${has('explorar') ? html`<section><h2 class="h">¿QUÉ QUEREMOS VER?</h2><p class="dim">${S.place_votes.length ? `Ya hay ${S.place_votes.length} ${S.place_votes.length === 1 ? 'voto' : 'votos'} de la familia.` : 'Todavía nadie votó lugares.'}</p><a class="btn ghost" href="#/explorar">Elegir lugares ${icon('arrow')}</a></section>` : ''}</div>`;
+}
+const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
+function cityView(c, day, live) {
+  const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
+  const show = !live ? 'todo' : tab, d = show === 'manana' ? D.addDays(day, 1) : day, list = S.events.filter(e => e.day === d).sort(L.byTime);
+  const nx = live && !forced() ? L.nextEvent(S.events) : null, first = list.find(e => e.status !== 'libre' && e.status !== 'cancelado');
+  const lodge = S.lodgings.filter(l => l.status !== 'cancelado' && (live ? l.checkin_date <= d && l.checkout_date >= d && (l.city_id === c.id || show === 'manana') : l.city_id === c.id));
+  return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
+    : head(c.name.toUpperCase(), `${D.range(c.arrives, c.departs)} · ${D.daysBetween(c.arrives, c.departs)} NOCHES`)}
+  <section class="hero">${pic(c.hero_path || c.cover_path, 'par')}<div class="shade"></div><div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${c.country}</b>`}<span>${c.name}, ${c.country}</span></div>${wx(c)}</section>
+  <div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
+    ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
+    ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
+    ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${S.documents.some(x => x.event_id === first.id) ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
+    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${pic(l.photo_path || c.cover_path)}</a>`)}
+    ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : story(c)}</div>`;
+}
+function story(c) {
+  const e = c.editorial || {}, sec = [['why', 'POR QUÉ ESTÁ EN EL VIAJE'], ['contrast', 'QUÉ CAMBIA'], ['history', 'HISTORIA'], ['culture', 'CULTURA'], ['food', 'PARA COMER Y TOMAR'], ['photo', 'PARA LA FOTO']];
+  const g = S.guides.find(x => x.kind === 'pais' && (x.body.cc || '') === c.country_code);
+  return html`${e.lead ? html`<p class="lead">${e.lead}</p>` : ''}${sec.map(([k, t]) => e[k] ? html`<section><h2 class="h">${t}</h2><p>${e[k]}</p></section>` : '')}
+    ${e.highlights?.length ? html`<section><h2 class="h">DESTACADOS</h2>${e.highlights.map(h => html`<a class="line" href="${gmap(h + ', ' + c.name)}" target="_blank" rel="noopener">${icon('pin', 'lime')}<span><b>${h}</b></span>${icon('next')}</a>`)}</section>` : ''}
+    <div class="row">${g ? html`<a class="btn ghost" href="#/mas/paises">Datos prácticos</a>` : ''}<a class="btn ghost" href="#/explorar?ciudad=${c.id}">Lugares guardados</a></div>${c.credit ? html`<p class="credit">Foto: ${c.credit}</p>` : ''}`;
+}
+const where = e => e.place ? html`<small>${icon('pin')} ${e.place}</small>` : e.description ? html`<small>${e.description.slice(0, 90)}</small>` : '';
+const line = l => html`<ol class="tl">${l.map(e => html`<li class="${e.status}"><time>${e.starts || e.part || '—'}</time><i></i><a href="#/evento/${e.id}"><span><b>${e.title}</b>${where(e)}${e.previous ? html`<small class="changed">Horario modificado · antes ${e.previous.starts}</small>` : ''}${['confirmado', 'libre'].includes(e.status) ? '' : chip(e.status)}</span>${icon('next')}</a></li>`)}</ol>`;
+function days(l) {
+  if (!l.length) return empty('Sin actividades cargadas');
+  const g = Object.groupBy ? Object.groupBy(l, e => e.day) : l.reduce((a, e) => ((a[e.day] ||= []).push(e), a), {});
+  return Object.keys(g).sort().map(d => html`<h2 class="h day">${D.weekday(d)} <em>${D.dayMonth(d)}</em></h2>${line(g[d].sort(L.byTime))}`);
+}
+
+// ---------- Viaje ----------
+export function trip(q) {
+  const solo = S.cities.some(c => c.scope === 'solo'), sc = q.get('tramo') === 'solo' && solo ? 'solo' : 'family', cs = S.cities.filter(c => c.scope === sc);
+  return html`${head('VIAJE', cs.length ? D.range(cs[0].arrives, cs.at(-1).departs) : '', false, admin() ? add('new-event', 'Agregar al itinerario') : '')}
+  <div class="pad">${solo ? html`<div class="tabs two"><a href="#/viaje" aria-current="${String(sc === 'family')}">EN FAMILIA</a><a href="#/viaje?tramo=solo" aria-current="${String(sc === 'solo')}">SOLO</a></div>` : ''}
+  ${cs.map(c => { const t = S.events.filter(e => e.city_id === c.id && ['vuelo', 'tren', 'traslado'].includes(e.kind) && e.day <= c.arrives && e.status !== 'cancelado').sort(L.byTime); return html`${t.map(e => html`<a class="hop" href="#/evento/${e.id}">${icon(e.kind === 'vuelo' ? 'plane' : 'train')}<span><b>${e.title}</b><small>${D.dayMonth(e.day)} · ${e.starts ? `${e.starts}${e.ends ? ' → ' + e.ends : ''}` : 'horario por definir'}</small></span>${e.previous ? html`<em class="chip pendiente">Cambió</em>` : e.status !== 'confirmado' ? chip(e.status) : ''}</a>`)}
+    <a class="stop" href="#/ciudad/${c.id}">${pic(c.cover_path)}<span><strong>${dot(c.name.toUpperCase())}</strong><small>${D.range(c.arrives, c.departs)} · ${D.daysBetween(c.arrives, c.departs)} noches</small></span></a>`; })}
+  ${S.events.filter(e => !e.city_id && e.scope === sc).sort(L.byTime).map(e => html`<a class="hop" href="#/evento/${e.id}">${icon('plane')}<span><b>${e.title}</b><small>${D.dayMonth(e.day)} · ${e.starts || ''}${e.ends ? ' → ' + e.ends : ''}</small></span>${e.previous ? html`<em class="chip pendiente">Cambió</em>` : ''}</a>`)}</div>`;
+}
+export const cityPage = id => { const c = city(id); return c ? cityView(c, c.arrives, false) : gone(); };
+const gone = () => html`${head('NO ESTÁ')}<div class="pad">${empty('No encontramos esto', 'Puede que se haya quitado o que tu cuenta no tenga acceso.')}</div>`;
+const fact = (k, v) => v ? html`<div class="kv"><dt>${k}</dt><dd>${v}</dd></div>` : '';
+const sync = r => r._local ? html`<p class="dim">Guardado en este teléfono, pendiente de enviar.</p>` : admin() && r.sync_state === 'pendiente' ? html`<p class="dim">Pendiente de conciliar con el documento maestro.</p>` : '';
+export function eventPage(id) {
+  const e = S.events.find(x => x.id === id); if (!e) return gone();
+  const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = S.documents.filter(x => x.event_id === e.id), c = city(e.city_id);
+  const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null;
+  return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
+  <section class="hero low">${pic(d.foto || c?.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
+  <div class="pad">${chip(e.status)}
+  ${e.previous ? html`<div class="alert"><b>Cambió el horario</b><p><s>${e.previous.starts}${e.previous.ends ? ' → ' + e.previous.ends : ''}</s> &nbsp; <strong>${e.starts}${e.ends ? ' → ' + e.ends : ''}</strong></p><small>${e.previous.source || ''}</small></div>` : ''}
+  ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
+  ${be ? html`<div class="tip"><small>RECOMENDACIÓN DE LA APP, NO ES UN HORARIO OFICIAL</small><p>Estar en ${d.desde || e.place || 'el lugar'} a las <b>${D.localTime(e.tz, be)}</b>${D.localDay(e.tz, be) !== e.day ? ' del día anterior' : ''}.</p>${d.salida_alojamiento ? html`<p>Salir del alojamiento a las <b>${d.salida_alojamiento}</b>.</p>` : ''}</div>` : ''}
+  ${e.description ? html`<p>${e.description}</p>` : ''}
+  <dl>${fact('Lugar', e.place)}${fact('Proveedor', e.provider)}${fact('Servicio', d.servicio)}${fact('Terminal', d.terminal)}${fact('Asientos', d.asientos)}${fact('Equipaje', d.equipaje)}${fact('Duración', d.duracion)}${fact('Recorrido', d.recorrido)}${fact('Notas', d.notas)}${fact('Fuente', e.source)}</dl>
+  <div class="row">${docs.map(x => html`<a class="btn" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`)}${e.maps_query || e.place ? html`<a class="btn ghost" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${d.enlace && /^https:/.test(d.enlace) ? html`<a class="btn ghost" href="${d.enlace}" target="_blank" rel="noopener">Sitio oficial</a>` : ''}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}</div>${sync(e)}</div>`;
+}
+export function lodgingPage(id) {
+  const l = S.lodgings.find(x => x.id === id); if (!l) return gone(); const c = city(l.city_id);
+  return html`${head('ALOJAMIENTO', c.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
+  <section class="hero low">${pic(l.photo_path || c.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${l.name}</strong></div></section><div class="pad">${l.status !== 'confirmado' ? html`<span class="chip pendiente">${l.status}</span>` : ''}
+  <div class="clock"><div><small>CHECK-IN</small><strong>${l.checkin_time || '—'}</strong><small>${D.dayMonth(l.checkin_date)}</small></div><i></i><div><small>CHECK-OUT</small><strong>${l.checkout_time || '—'}</strong><small>${D.dayMonth(l.checkout_date)}</small></div></div>
+  <dl>${fact('Dirección', l.address || 'Por confirmar')}${fact('Cómo entrar', l.instructions)}${fact('Contacto', l.contact)}${fact('Fuente', l.source)}</dl>
+  <div class="row"><a class="btn" href="${gdir(l.maps_query || l.address || l.name + ', ' + c.name)}" target="_blank" rel="noopener">${icon('nav')} Volver al alojamiento</a>${l.address ? html`<button class="btn ghost" data-act="copy" data-v="${l.address}">Copiar dirección</button>` : ''}</div>${sync(l)}</div>`;
+}
+
+// ---------- Explorar ----------
+export function explore(q) {
+  if (!has('explorar')) return html`${head('EXPLORAR', '', false)}<div class="pad">${empty('Muy pronto')}</div>`;
+  const cid = q.get('ciudad') || now().city?.id || S.cities[0]?.id, cat = q.get('tipo'), all = S.places.filter(p => p.city_id === cid), l = all.filter(p => !cat || p.category === cat), link = (a, b) => `#/explorar?ciudad=${a}${b ? '&tipo=' + encodeURIComponent(b) : ''}`;
+  return html`${head('EXPLORAR', '', false, add('new-place', 'Agregar un lugar'))}<div class="pad"><div class="pills">${S.cities.map(c => html`<a href="${link(c.id)}" aria-current="${String(c.id === cid)}">${c.short}</a>`)}</div>
+  <button class="btn wide" data-act="nearby" data-city="${cid}">${icon('compass')} ¿Qué hacemos ahora?</button><div id="nearby"></div>
+  ${has('mapa') && all.some(p => p.lat != null) ? html`<div id="map" data-city="${cid}" role="region" aria-label="Mapa de lugares"></div>` : ''}
+  ${all.length ? html`<div class="pills">${[null, ...new Set(all.map(p => p.category))].map(x => html`<a href="${link(cid, x)}" aria-current="${String((cat || null) === x)}">${x || 'Todo'}</a>`)}</div>` : ''}
+  ${l.length ? l.map(placeRow) : empty('Todavía no hay lugares acá', 'Sumá el primero con el botón +.')}</div>`;
+}
+export const placeRow = (p, extra) => { const v = S.place_votes.filter(x => x.place_id === p.id), mine = v.some(x => x.user_id === me().user_id); return html`<div class="place"><a href="#/lugar/${p.id}">${pic(p.photo_path)}<span><small class="lime">${p.category}</small><b>${p.name}</b><small>${typeof extra === 'string' ? extra : p.note || ''}</small><small class="who">${v.map(x => person(x.user_id)?.initials).filter(Boolean).join(' · ')}</small></span></a><button class="round ${mine ? 'on' : ''}" data-act="vote" data-id="${p.id}" aria-pressed="${String(mine)}" aria-label="Quiero ir a ${p.name}">${icon('star')}</button></div>`; };
+export function placePage(id) {
+  const p = S.places.find(x => x.id === id); if (!p) return gone(); const c = city(p.city_id), v = S.place_votes.filter(x => x.place_id === id).map(x => person(x.user_id)?.display_name).filter(Boolean), mine = p.created_by === me().user_id || admin();
+  return html`${head(p.category.toUpperCase(), c.name, true, mine ? html`<button class="round" data-act="edit-place" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<section class="hero low">${pic(p.photo_path || c.cover_path)}<div class="shade"></div><div class="when"><strong class="t">${p.name}</strong></div></section>
+  <div class="pad">${p.note ? html`<p class="lead">${p.note}</p>` : ''}<dl>${fact('Dirección', p.address)}${fact('Quieren ir', v.join(', '))}${fact('Lo sumó', person(p.created_by)?.display_name)}${fact('Dato revisado', p.source_date && D.dayMonth(p.source_date) + ' ' + p.source_date.slice(0, 4))}</dl><p class="dim">Horarios sin verificar: consultalos antes de ir.</p>
+  <div class="row"><a class="btn" href="${gmap([p.name, p.address || c.name].join(', '))}" target="_blank" rel="noopener">${icon('pin')} Google Maps</a>${p.source_url ? html`<a class="btn ghost" href="${p.source_url}" target="_blank" rel="noopener">Fuente</a>` : ''}${mine ? html`<button class="btn ghost" data-act="del" data-t="places" data-id="${id}">Eliminar</button>` : ''}</div></div>`;
+}
+
+// ---------- Documentos ----------
+export function docs(q) {
+  const f = { ciudad: q.get('ciudad'), tipo: q.get('tipo'), pasajero: q.get('pasajero'), evento: q.get('evento') }, KIND = { pasaje: 'Pasajes', reserva: 'Reservas', entrada: 'Entradas', recibo: 'Comprobantes', asistencia: 'Asistencia', otro: 'Otros' };
+  const l = S.documents.filter(d => (!f.ciudad || d.city_id === f.ciudad) && (!f.tipo || d.kind === f.tipo) && (!f.pasajero || d.passenger === f.pasajero) && (!f.evento || d.event_id === f.evento));
+  const sel = (n, label, opts) => html`<label class="sel"><span class="vh">${label}</span><select data-filter="${n}"><option value="">${label}</option>${opts.map(([v, t]) => html`<option value="${v}" ${v === f[n] ? raw('selected') : ''}>${t}</option>`)}</select></label>`, uniq = k => [...new Set(S.documents.map(d => d[k]).filter(Boolean))];
+  return html`${head('DOCS', '', false, add(admin() ? 'upload-docs' : 'new-receipt', admin() ? 'Subir documentos' : 'Agregar un comprobante'))}<div class="pad"><div class="filters">${sel('ciudad', 'Ciudad', S.cities.filter(c => uniq('city_id').includes(c.id)).map(c => [c.id, c.name]))}${sel('tipo', 'Tipo', uniq('kind').map(k => [k, KIND[k]]))}${sel('pasajero', 'Pasajero', uniq('passenger').map(p => [p, p]))}</div>
+  ${f.evento ? html`<p class="dim">${S.events.find(e => e.id === f.evento)?.title} · <a href="#/docs">ver todos</a></p>` : ''}
+  ${l.length ? Object.keys(KIND).map(k => { const g = l.filter(d => d.kind === k); return g.length ? html`<h2 class="h">${KIND[k].toUpperCase()}</h2>${g.map(d => html`<a class="line doc" href="#/doc/${d.id}">${icon(k === 'pasaje' ? 'ticket' : 'folder', 'lime')}<span><b>${d.title}</b><small>${[d.passenger, city(d.city_id)?.name, d.has_prices && 'con importes', !d.path && 'archivo sin subir'].filter(Boolean).join(' · ')}</small></span>${icon('next')}</a>`)}` : ''; }) : empty('No hay documentos', 'Los que tengas habilitados aparecen acá.')}</div>`;
+}
+export function docPage(id) {
+  const d = S.documents.find(x => x.id === id); if (!d) return gone();
+  const others = d.event_id ? S.documents.filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
+  return html`${head(d.kind.toUpperCase(), d.passenger || '', true, admin() ? html`<button class="round" data-act="edit-doc" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<div class="pad"><p class="lead">${d.title}</p>
+  ${others.length > 1 ? html`<div class="pills">${others.map(o => html`<a href="#/doc/${o.id}" data-replace aria-current="${String(o.id === id)}">${o.passenger}</a>`)}</div>` : ''}
+  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} Guardar original</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
+}
+
+// ---------- Más ----------
+const item = (h, i, t, s) => html`<a class="line" href="#/mas/${h}">${icon(i, 'lime')}<span><b>${t}</b><small>${s}</small></span>${icon('next')}</a>`;
+export function more(state) {
+  return html`${head('MÁS', me()?.display_name, false)}<div class="pad">
+  ${item('offline', 'down', 'Descargar el viaje', state)}${item('avisos', 'bell', 'Avisos', 'Recordatorios y cambios de horario')}
+  ${has('herramientas') ? html`${item('paises', 'compass', 'Fichas por país', 'Moneda, enchufes, propinas, emergencias')}${item('frases', 'mark', 'Frases útiles', 'Funcionan sin conexión')}${item('cambio', 'arrow', 'Conversor', 'Tipo de cambio de referencia')}${item('ayuda', 'bell', 'Asistencia y contactos', 'Emergencias y consulados')}` : ''}
+  ${has('juegos') ? html`${item('misiones', 'check', 'Side Quests', 'Misiones opcionales')}${item('pintas', 'star', settings().pints || 'Registro voluntario', 'Sin metas ni ganadores')}` : ''}
+  ${has('bitacora') ? item('bitacora', 'cam', 'Bitácora', 'Fotos, anécdotas y descubrimientos') : ''}
+  ${pays() && has('presupuesto') ? item('presupuesto', 'lock', 'Presupuesto', 'Privado') : ''}${admin() ? item('admin', 'grid', 'Administración', 'Personas, funciones y conciliación') : ''}
+  <button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="credit" id="ver"></p></div>`;
+}
+export const guide = kind => S.guides.filter(g => g.kind === kind);
+export function countries() { return html`${head('PAÍSES')}<div class="pad">${guide('pais').map(g => html`<details><summary>${g.title}</summary><dl>${Object.entries(g.body).filter(([k]) => !['cc', 'tz'].includes(k)).map(([k, v]) => fact(k, v))}${g.body.tz ? fact('Diferencia con Argentina', (h => h === 0 ? 'Misma hora' : `${h > 0 ? '+' : ''}${h} h durante el viaje`)(tzdiff(g.body.tz))) : ''}</dl><p class="credit">${g.checked_on ? `Revisado el ${D.dayMonth(g.checked_on)} ${g.checked_on.slice(0, 4)}. ` : ''}${/^https:/.test(g.source || '') ? html`<a href="${g.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</p></details>`)}</div>`; }
+const tzdiff = tz => { const at = D.instant(settings().start || D.localDay(), '12:00', D.HOME_TZ); return (D.offset(tz, at) - D.offset(D.HOME_TZ, at)) / 60; };
+export function phrases() { return html`${head('FRASES')}<div class="pad">${guide('frases').map(g => html`<details><summary>${g.title}</summary>${(g.body.grupos || []).map(x => html`<h2 class="h">${x.t.toUpperCase()}</h2>${x.f.map(([a, b, c]) => html`<div class="phrase"><small>${a}</small><b lang="${g.body.lang || ''}">${b}</b>${c ? html`<small>${c}</small>` : ''}</div>`)}`)}</details>`)}</div>`; }
+export function help() { const l = guide('contacto'); return html`${head('AYUDA')}<div class="pad">${l.length ? l.map(g => html`<section class="contact"><b>${g.title}</b><dl>${Object.entries(g.body).map(([k, v]) => /^tel/i.test(k) ? html`<div class="kv"><dt>${k}</dt><dd><a href="tel:${String(v).replace(/[^+\d]/g, '')}">${v}</a></dd></div>` : fact(k, v))}</dl>${/^https:/.test(g.source || '') ? html`<a class="credit" href="${g.source}" target="_blank" rel="noopener">Fuente${g.checked_on ? ` · revisado ${D.dayMonth(g.checked_on)}` : ''}</a>` : ''}</section>`) : empty('Sin contactos cargados')}</div>`; }
+export function rates(r) { const cur = ['EUR', 'GBP', 'CHF', 'USD', 'ARS'], opt = s => cur.map(c => html`<option ${c === s ? raw('selected') : ''}>${c}</option>`); return html`${head('CONVERSOR')}<div class="pad"><div class="conv"><label>Importe<input id="amt" type="number" inputmode="decimal" min="0" value="10"></label><label>De<select id="from">${opt('EUR')}</select></label><label>A<select id="to">${opt('ARS')}</select></label></div><output id="conv">—</output><p class="dim" id="rate-info">${r ? '' : 'Buscando el tipo de cambio…'}</p><p class="dim">Es una referencia. El débito real depende de tu tarjeta, impuestos y comisiones.</p></div>`; }
+export function notices(push) { const l = alerts(), soon = S.reminders.filter(r => new Date(r.fires_at) > new Date()).slice(0, 8), ch = S.events.filter(e => e.previous); return html`${head('AVISOS', '', true, admin() ? add('new-reminder', 'Agregar recordatorio') : '')}<div class="pad">${push}
+  ${ch.length ? html`<h2 class="h">CAMBIOS DE HORARIO</h2>${ch.map(e => html`<a class="line" href="#/evento/${e.id}">${icon('plane', 'hot')}<span><b>${e.title}</b><small>${D.dayMonth(e.day)} · antes ${e.previous.starts}, ahora ${e.starts}</small></span>${icon('next')}</a>`)}` : ''}
+  <h2 class="h">RECIBIDOS</h2>${l.length ? l.map(r => html`<div class="line">${icon('bell')}<span><b>${r.title}</b><small>${r.body || ''} ${D.stamp(r.fires_at)}</small></span></div>`) : html`<p class="dim">No hay avisos.</p>`}
+  ${soon.length ? html`<h2 class="h">PRÓXIMOS</h2>${soon.map(r => html`<div class="line">${icon('cal')}<span><b>${r.title}</b><small>${D.stamp(r.fires_at)}, hora de este teléfono</small></span>${admin() ? html`<button class="round" data-act="del" data-t="reminders" data-id="${r.id}" aria-label="Eliminar">${icon('x')}</button>` : ''}</div>`)}` : ''}</div>`; }
+export function offline(s, q) { return html`${head('SIN CONEXIÓN')}<div class="pad"><p class="lead">${s.have < s.total ? `Faltan descargar ${s.total - s.have} de ${s.total} archivos.` : 'Todo el viaje está en este teléfono.'}</p><progress max="${s.total || 1}" value="${s.have}"></progress><button class="btn wide" data-act="download">${icon('down')} ${s.have < s.total ? 'Descargar ahora' : 'Volver a comprobar'}</button>
+  <p class="dim">Última sincronización: ${S.at ? D.stamp(S.at) : 'nunca'}.</p><p class="dim">El teléfono puede borrar estos archivos si le falta espacio. Guardá aparte los pasajes imprescindibles con “Guardar original”.</p><p class="dim">Si te quitan el acceso mientras estás sin conexión, la copia local se borra la próxima vez que la app se conecte.</p>
+  <h2 class="h">CAMBIOS SIN ENVIAR</h2>${q.length ? q.map(o => html`<div class="alert"><b>${{ insert: 'Nuevo', update: 'Edición', delete: 'Eliminación' }[o.op]} · ${o.table}</b><p>${o.error === 'conflicto' ? 'Otra persona cambió esto antes. Elegí qué versión queda.' : o.error || 'Se envía solo al recuperar la conexión.'}</p>${o.error ? html`<div class="row"><button class="btn" data-act="retry" data-n="${o.n}">Usar la mía</button><button class="btn ghost" data-act="discard" data-n="${o.n}">Descartar la mía</button></div>` : ''}</div>`) : html`<p class="dim">Está todo enviado.</p>`}</div>`; }
+
+// ---------- Juegos y bitácora ----------
+export function missions() {
+  const done = S.journal.filter(j => j.kind === 'mision'), l = S.missions, n = new Set(done.map(j => j.mission_id)).size;
+  return html`${head('SIDE QUESTS', `${n} DE ${l.length} EN FAMILIA`, true, admin() ? add('new-mission', 'Agregar misión') : '')}<div class="pad"><progress max="${l.length || 1}" value="${n}"></progress><p class="dim">Todas son opcionales. Las secretas aparecen al llegar a cada ciudad.</p>${l.map(m => { const d = done.filter(j => j.mission_id === m.id), mine = d.some(j => j.user_id === me().user_id); return html`<div class="line ${d.length ? 'ok' : ''}"><button class="tick ${mine ? 'on' : ''}" data-act="mission" data-id="${m.id}" aria-pressed="${String(mine)}" aria-label="${m.title}">${icon('check')}</button><span><b>${m.title}</b><small>${[m.secret && 'Secreta', city(m.city_id)?.name, m.hint].filter(Boolean).join(' · ')}</small>${d.length ? html`<small class="lime">${d.map(j => person(j.user_id)?.display_name).join(', ')}</small>` : ''}</span></div>`; })}</div>`;
+}
+export function pints() { const l = S.journal.filter(j => j.kind === 'pinta'); return html`${head('REGISTRO', (settings().pints || '').toUpperCase(), true, add('new-pint', 'Agregar'))}<div class="pad"><div class="people">${S.members.filter(m => m.active).map(m => html`<div><strong>${l.filter(j => j.user_id === m.user_id).length}</strong><small>${m.display_name}</small></div>`)}</div><p class="dim">Un registro voluntario, sin metas ni ganadores.</p>${l.map(entry)}</div>`; }
+const entry = j => html`<article class="entry">${pic(j.photo_path, '', j.body || 'Foto')}<div><small>${[person(j.user_id)?.display_name, city(j.city_id)?.name, j.place].filter(Boolean).join(' · ')}</small>${j.kind === 'mision' ? html`<b>✓ ${S.missions.find(m => m.id === j.mission_id)?.title || 'Misión'}</b>` : ''}${j.body ? html`<p>${j.body}</p>` : ''}${j.user_id === me().user_id ? html`<button class="link" data-act="del" data-t="journal" data-id="${j.id}">Eliminar</button>` : ''}</div></article>`;
+export function journal() { const l = [...S.journal].sort((a, b) => a.day.localeCompare(b.day) || String(a.created_at).localeCompare(String(b.created_at))), ds = [...new Set(l.map(j => j.day))]; return html`${head('BITÁCORA', '', true, add('new-memory', 'Agregar un recuerdo'))}<div class="pad">${l.some(j => j.photo_path) ? html`<button class="btn ghost wide" data-act="show">Ver como presentación</button>` : ''}${ds.length ? ds.map(d => html`<h2 class="h day">${D.weekday(d)} <em>${D.dayMonth(d)}</em></h2>${l.filter(j => j.day === d).map(entry)}`) : empty('Todavía no hay recuerdos', 'Las fotos, misiones y descubrimientos se ordenan solos acá.')}</div>`; }
+function after() { const c = S.cities.at(-1); return html`<section class="cover short">${pic(settings().hero || c.hero_path, 'par')}<div class="shade"></div><div class="cover-top">${brand()}${user()}</div><div class="count"><p>LO QUE VIVIMOS</p><strong class="w">${S.cities.length}</strong><em>CIUDADES</em></div></section>${has('bitacora') ? journal() : ''}`; }
+
+// ---------- Presupuesto ----------
+const fmt = (n, c) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: c, currencyDisplay: 'code' }).format(n);
+export function budget(q, r) {
+  if (!pays()) return gone();
+  const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), t = L.totals(l), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative);
+  const ref = s => live.filter(e => s.includes(e.status)).reduce((a, e) => { const v = L.usd(e, r?.rates); return v == null ? { ...a, miss: a.miss + 1 } : { ...a, v: a.v + v }; }, { v: 0, miss: 0 }), all = ref(['pagado', 'pendiente', 'estimado']);
+  const bars = (key, name) => { const g = {}; for (const e of live) { const v = L.usd(e, r?.rates); if (v != null) g[name(e[key])] = (g[name(e[key])] || 0) + v; } const e = Object.entries(g).sort((a, c) => c[1] - a[1]), mx = e[0]?.[1] || 1; return e.map(([k, v]) => html`<div class="bar"><span>${k}</span><i style="--w:${(v / mx * 100).toFixed(1)}%"></i><b>${Math.round(v).toLocaleString('es-AR')}</b></div>`); };
+  const due = live.filter(e => e.status === 'pendiente' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
+  return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
+  ${[['pagado', 'PAGADO'], ['pendiente', 'PENDIENTE DE COBRO'], ['estimado', 'ESTIMADO']].map(([s, n]) => html`<section class="total ${s}"><small>${n}</small>${Object.entries(t[s]).map(([c, v]) => html`<strong>${fmt(v, c)}</strong>`)}${Object.keys(t[s]).length ? '' : html`<strong>—</strong>`}</section>`)}
+  <p class="dim">${r ? `Total de referencia: ${fmt(all.v, 'USD')}${all.miss ? ` (${all.miss} sin tipo de cambio)` : ''}, con el tipo del ${r.date}. No es el débito real.` : 'Sin tipo de cambio guardado: no se muestra un total en dólares.'}</p>
+  ${b?.initial ? html`<div class="kv"><dt>Presupuesto inicial</dt><dd>${fmt(b.initial, b.currency)}</dd></div>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
+  ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)} · ${fmt(e.amount, e.currency)}</small></span></div>`)}` : ''}
+  ${r && live.length ? html`<h2 class="h">POR CATEGORÍA <small>USD de referencia</small></h2>${bars('category', x => x)}<h2 class="h">POR CIUDAD <small>USD de referencia</small></h2>${bars('city_id', x => city(x)?.name || 'General')}` : ''}
+  <h2 class="h">MOVIMIENTOS</h2>${l.map(e => html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer, e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${fmt(e.amount, e.currency)}<small>${e.status}</small></b></button>`)}</div>`;
+}
+
+// ---------- Administración ----------
+export const FEATURES = { explorar: 'Explorar', mapa: 'Mapa', herramientas: 'Herramientas', juegos: 'Juegos', bitacora: 'Bitácora', presupuesto: 'Presupuesto', push: 'Notificaciones push' };
+export function adminPage(log) {
+  if (!admin()) return gone();
+  return html`${head('ADMIN', '')}<div class="pad"><h2 class="h">PERSONAS</h2>${S.members.map(m => html`<details><summary>${m.display_name}<small>${{ admin: 'Administrador', budget: 'Familia y presupuesto', family: 'Familia' }[m.role]} · ${m.active ? (m.access_from ? `desde el ${D.dayMonth(m.access_from)} ${m.access_from.slice(0, 4)}` : 'con acceso') : 'sin acceso'}</small></summary>${m.user_id === me().user_id ? html`<p class="dim">Es tu cuenta.</p>` : html`<div class="row"><button class="btn ${m.active ? 'ghost' : ''}" data-act="toggle-member" data-id="${m.user_id}">${m.active ? 'Quitar acceso' : 'Habilitar'}</button><button class="btn ghost" data-act="edit-member" data-id="${m.user_id}">Editar</button></div>${Object.entries(FEATURES).map(([k, n]) => html`<label class="check"><input type="checkbox" data-flag="${k}" data-id="${m.user_id}" ${L.feature(m, settings(), k) ? raw('checked') : ''}> ${n}</label>`)}`}</details>`)}
+  <button class="btn ghost wide" data-act="link-member">Vincular una cuenta</button><p class="dim">Primero creá la cuenta en Supabase, en Authentication › Users. Después vinculala acá: queda sin acceso hasta que la habilites.</p>
+  <h2 class="h">CONTENIDO</h2><div class="row"><button class="btn ghost" data-act="new-event">Actividad o traslado</button><button class="btn ghost" data-act="new-lodging">Alojamiento</button><button class="btn ghost" data-act="upload-docs">Documentos</button><button class="btn ghost" data-act="upload-media">Portadas</button><button class="btn ghost" data-act="import">Importar datos</button></div>
+  <h2 class="h">LABORATORIO</h2><label class="sel">Ver la app como si fuera otro día<input type="date" data-day value="${forced() || ''}"></label>
+  <h2 class="h">PARA CONCILIAR</h2><p class="dim">Cambios hechos en la app que todavía no se pasaron al documento maestro.</p>${log.length ? html`${log.map(c => html`<div class="alert"><b>${{ INSERT: 'Alta', UPDATE: 'Edición', DELETE: 'Baja' }[c.action]} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept}</b><p>${diff(c)}</p><small>${person(c.by_user)?.display_name || ''} · ${D.stamp(c.at)}</small><div class="row"><button class="btn ghost" data-act="reconcile" data-n="${c.id}">Ya está en el maestro</button></div></div>`)}<button class="btn ghost wide" data-act="copy-log">Copiar resumen</button>` : html`<p class="dim">No hay cambios pendientes.</p>`}</div>`;
+}
+const SKIP = ['version', 'sync_state', 'updated_at', 'updated_by', 'id'];
+export const diff = c => c.action !== 'UPDATE' ? '' : Object.keys(c.after).filter(k => !SKIP.includes(k) && JSON.stringify(c.after[k]) !== JSON.stringify(c.before[k])).map(k => `${k}: ${JSON.stringify(c.before[k])} → ${JSON.stringify(c.after[k])}`).join('; ') || 'Sin cambios de contenido';
+
+// ---------- Contenido anterior a la migración ----------
+export function legacy(id) {
+  const rows = S.legacy, r = rows.find(x => x.id === id);
+  if (r) return html`${head(r.title.toUpperCase())}<div class="pad"><ol class="tl plain">${(Array.isArray(r.body) ? r.body : []).map(x => html`<li><i></i><div><b>${x.title}</b><small>${x.detail}</small></div></li>`)}</ol></div>`;
+  return html`${head((rows[0].title || 'VIAJE').toUpperCase(), '', false)}<div class="pad">${rows.slice(1).map(x => html`<a class="stop" href="#/previo/${x.id}"><span><strong>${dot(x.title.toUpperCase())}</strong><small>${x.body?.[0]?.title || ''}</small></span></a>`)}<button class="btn ghost wide" data-act="logout">Cerrar sesión</button></div>`;
+}

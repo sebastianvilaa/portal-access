@@ -1,0 +1,21 @@
+import { test } from 'node:test'; import assert from 'node:assert/strict';
+import * as D from '../js/dates.js'; import * as L from '../js/logic.js'; import { html } from '../js/ui.js';
+const cities = [{ id: 'a', tz: 'Europe/London', arrives: '2040-03-02', departs: '2040-03-05' }, { id: 'b', tz: 'Europe/Madrid', arrives: '2040-03-05', departs: '2040-03-08' }], set = { start: '2040-03-01' };
+test('hora local a instante, con horario de verano', () => {
+  assert.equal(D.instant('2040-01-10', '12:00', 'Europe/London').toISOString(), '2040-01-10T12:00:00.000Z');
+  assert.equal(D.instant('2040-06-10', '12:00', 'Europe/London').toISOString(), '2040-06-10T11:00:00.000Z');
+  assert.equal(D.instant('2040-06-10', '21:40', D.HOME_TZ).toISOString(), '2040-06-11T00:40:00.000Z');
+});
+test('duración real entre husos', () => assert.equal(D.duration(D.instant('2040-06-10', '17:45', 'Europe/Madrid'), D.instant('2040-06-10', '19:10', 'Europe/London')), '2 h 25 min'));
+test('el día cambia con la zona del lugar', () => { const n = new Date('2040-03-05T23:30:00Z'); assert.equal(D.localDay('Europe/Madrid', n), '2040-03-06'); assert.equal(D.localDay(D.HOME_TZ, n), '2040-03-05'); });
+test('fases del viaje', () => {
+  const p = s => L.phase(set, cities, new Date(s));
+  assert.deepEqual([p('2040-02-29T15:00:00Z').name, p('2040-02-29T15:00:00Z').days], ['antes', 1]);
+  assert.equal(p('2040-03-01T15:00:00Z').city, null); assert.equal(p('2040-03-04T12:00:00Z').city.id, 'a');
+  assert.equal(p('2040-03-05T12:00:00Z').city.id, 'b'); assert.equal(p('2040-03-08T12:00:00Z').name, 'durante'); assert.equal(p('2040-03-09T12:00:00Z').name, 'despues');
+});
+test('próximo evento ignora cancelados y libres', () => { const e = (id, starts, status) => ({ id, starts, status, day: '2040-03-03', tz: 'UTC' }); assert.equal(L.nextEvent([e(1, '09:00', 'confirmado'), e(2, '11:00', 'cancelado'), e(3, '12:00', 'libre'), e(4, '13:00', 'confirmado')], new Date('2040-03-03T10:00:00Z')).e.id, 4); });
+test('totales: separa monedas, descuenta reintegros y excluye alternativas', () => { const x = (status, amount, currency, o) => ({ status, amount, currency, ...o }); assert.deepEqual(L.totals([x('pagado', 10, 'EUR'), x('pagado', 5, 'EUR', { refunded: 2 }), x('pagado', 7, 'GBP'), x('pendiente', 9, 'EUR', { alternative: true })]), { pagado: { EUR: 13, GBP: 7 }, pendiente: {}, estimado: {} }); });
+test('conversión: usa el débito real y no inventa monedas', () => { const r = { EUR: 0.5, ARS: 1000 }; assert.equal(L.convert(10, 'EUR', 'ARS', r), 20000); assert.equal(L.convert(10, 'CHF', 'USD', r), null); assert.equal(L.usd({ amount: 10, currency: 'EUR', usd_charged: 21 }, r), 21); });
+test('funciones por persona', () => { assert.equal(L.feature({ role: 'family', flags: { x: false } }, { flags: { x: true } }, 'x'), false); assert.equal(L.feature({ role: 'family', flags: {} }, { flags: { x: true } }, 'x'), true); assert.equal(L.feature({ role: 'family' }, {}, 'x'), false); });
+test('las plantillas escapan todo', () => assert.equal(String(html`<b title="${'"x'}">${'<img onerror=1>'}</b>`), '<b title="&quot;x">&lt;img onerror=1&gt;</b>'));

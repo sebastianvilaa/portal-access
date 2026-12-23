@@ -1,0 +1,61 @@
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+export const raw = s => new Raw(s);
+export const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const val = v => v == null || v === false || v === true ? '' : Array.isArray(v) ? v.map(val).join('') : v instanceof Raw ? v.s : esc(v);
+/** Plantilla que escapa todo valor salvo otra plantilla. */
+export const html = (s, ...v) => new Raw(s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''));
+export const $ = (s, r = document) => r.querySelector(s);
+export const uuid = () => crypto.randomUUID();
+const P = {
+  home: '<path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 2.5V7M16 2.5V7"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>', folder: '<path d="M3 6.5a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  grid: '<g fill="currentColor" stroke="none"><circle cx="5" cy="5" r="1.7"/><circle cx="12" cy="5" r="1.7"/><circle cx="19" cy="5" r="1.7"/><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/><circle cx="5" cy="19" r="1.7"/><circle cx="12" cy="19" r="1.7"/><circle cx="19" cy="19" r="1.7"/></g>',
+  bell: '<path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>', back: '<path d="m15 4-8 8 8 8"/>', next: '<path d="m9 5 7 7-7 7"/>', arrow: '<path d="M4 12h16M13 5l7 7-7 7"/>',
+  pin: '<path d="M12 21s7-6.3 7-11.5a7 7 0 0 0-14 0C5 14.700 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.400"/>', ticket: '<path d="M3 7h18v3.500a1.500 1.500 0 0 0 0 3V17H3v-3.500a1.500 1.500 0 0 0 0-3zM14.500 7v10" stroke-dasharray="none"/>',
+  nav: '<path d="M21 3 3 10.500l7.500 3L13.500 21z"/>', mark: '<path d="M6 3h12v18l-6-4.500L6 21z"/>', bed: '<path d="M3 19v-6h18v6M3 16.500h18M5 13V6h14v7M8 13v-2.500h8V13"/>',
+  plane: '<path d="M10.500 13.500 3 11l1.500-1.500 7.500.500 4.500-4.500c1-1 2.700-1.300 3.200-.800s.200 2.200-.800 3.200L14.500 12.400l.500 7.100L13.500 21z"/>', train: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4M8.500 14h.010M15.500 14h.010"/>',
+  star: '<path d="m12 3 2.700 5.800 6.300.800-4.600 4.300 1.200 6.200L12 17l-5.600 3.100 1.200-6.200L3 9.600l6.300-.800z"/>', plus: '<path d="M12 4v16M4 12h16"/>', x: '<path d="M5 5l14 14M19 5 5 19"/>', edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
+  down: '<path d="M12 3v12M6 10l6 6 6-6M4 21h16"/>', check: '<path d="m4 12.500 5.500 5.500L20 6.500"/>', cam: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>', lock: '<rect x="5" y="11" width="14" height="10"/><path d="M8 11V7.500a4 4 0 0 1 8 0V11"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>', cloud: '<path d="M7 18a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 18z"/>', rain: '<path d="M7 14a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 14zM8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
+  snow: '<path d="M7 14a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 14zM8 18h.010M12 20h.010M16 18h.010"/>',
+};
+export const icon = (n, cls = '') => raw(`<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || P.mark}</svg>`);
+let tt;
+export function toast(msg, action) {
+  const t = $('#toast'); t.replaceChildren(document.createTextNode(msg)); t.hidden = false; clearTimeout(tt);
+  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.hidden = true; action.run(); }; t.append(b); } else tt = setTimeout(() => { t.hidden = true; }, 4500);
+}
+let last;
+export function sheet(title, body) {
+  last = document.activeElement; const d = $('#sheet');
+  d.innerHTML = String(html`<header><h2 id="sheet-t">${title}</h2><button class="round" data-act="close" aria-label="Cerrar">${icon('x')}</button></header><div class="sheet-body">${body}</div>`);
+  if (!d.open) d.showModal(); return d;
+}
+export function closeSheet() { const d = $('#sheet'); if (d.open) d.close(); d.replaceChildren(); last?.focus?.(); }
+/** Pregunta dentro de la app, sin diálogos del navegador. */
+export const ask = (title, text, yes) => new Promise(ok => {
+  const d = sheet(title, html`<p>${text}</p><div class="row"><button class="btn ghost" data-v="0">Cancelar</button><button class="btn hot" data-v="1">${yes}</button></div>`);
+  d.querySelectorAll('[data-v]').forEach(b => { b.onclick = () => { closeSheet(); ok(b.dataset.v === '1'); }; }); d.addEventListener('close', () => ok(false), { once: true });
+});
+/** Formulario declarativo. fields: [nombre, etiqueta, tipo, opciones|obligatorio] */
+export function form(title, fields, values = {}, submit, extra = '') {
+  const d = sheet(title, html`<form class="form">${fields.map(([n, l, t = 'text', o]) => {
+    const v = values[n] ?? '', id = 'f-' + n;
+    if (t === 'check') return html`<label class="check"><input type="checkbox" name="${n}" ${v ? raw('checked') : ''}> ${l}</label>`;
+    return html`<label for="${id}">${l}</label>${t === 'select' ? html`<select id="${id}" name="${n}">${o.map(x => { const [k, s] = Array.isArray(x) ? x : [x, x]; return html`<option value="${k}" ${String(k) === String(v) ? raw('selected') : ''}>${s}</option>`; })}</select>`
+      : t === 'area' ? html`<textarea id="${id}" name="${n}" rows="4" maxlength="4000">${v}</textarea>`
+        : t === 'photo' ? html`<input id="${id}" name="${n}" type="file" accept="image/*">` : html`<input id="${id}" name="${n}" type="${t}" value="${v}" ${t === 'number' ? raw('step="any" min="0" inputmode="decimal"') : ''} ${o === true ? raw('required') : ''}>`}`;
+  })}<p class="err" role="alert"></p><button class="btn">Guardar</button>${extra}</form>`);
+  const f = $('form', d);
+  f.onsubmit = async e => {
+    e.preventDefault(); const out = {}, b = $('button', f); b.disabled = true;
+    for (const [n, , t] of fields) { const i = f.elements[n]; out[n] = t === 'check' ? i.checked : t === 'photo' ? i.files[0] || null : i.value.trim() === '' ? null : t === 'number' ? Number(i.value) : i.value.trim(); }
+    try { await submit(out); closeSheet(); } catch (x) { $('.err', f).textContent = x.message || 'No se pudo guardar.'; } finally { b.disabled = false; }
+  };
+}
+/** Reduce la foto antes de subirla. Volver a codificarla también quita la ubicación y demás metadatos. */
+export async function shrink(f, max = 1600) {
+  const b = await createImageBitmap(f, { imageOrientation: 'from-image' }), s = Math.min(1, max / Math.max(b.width, b.height)), c = document.createElement('canvas');
+  c.width = Math.round(b.width * s); c.height = Math.round(b.height * s); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(x => x ? ok(x) : no(new Error('No se pudo leer la foto.')), 'image/jpeg', 0.82));
+}

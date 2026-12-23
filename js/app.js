@@ -1,0 +1,250 @@
+import { VERSION } from './config.js';
+import { auth, db, Offline, ApiError } from './api.js';
+import * as store from './store.js';
+import { S, me, settings, change, kv } from './store.js';
+import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink } from './ui.js';
+import * as V from './views.js';
+import * as D from './dates.js';
+import { km, showKm, nextEvent, convert } from './logic.js';
+
+const main = $('#main'), gate = $('#gate');
+let rates = null, offline = { total: 0, have: 0 }, redraw = 0;
+
+// ---------- Navegación ----------
+const route = () => { const [p, q] = (location.hash.slice(2) || 'inicio').split('?'); return { p: p.split('/').map(decodeURIComponent), q: new URLSearchParams(q) }; };
+async function render(keep = false) {
+  if (!auth.user || (!me() && !S.legacy)) return;
+  const { p: [a, b], q } = route(), y = keep ? scrollY : 0, turn = ++redraw; let v;
+  if (S.legacy) v = V.legacy(b);
+  else if (a === 'viaje') v = V.trip(q);
+  else if (a === 'ciudad') v = V.cityPage(b);
+  else if (a === 'evento') v = V.eventPage(b);
+  else if (a === 'alojamiento') v = V.lodgingPage(b);
+  else if (a === 'explorar') v = V.explore(q);
+  else if (a === 'lugar') v = V.placePage(b);
+  else if (a === 'docs') v = V.docs(q);
+  else if (a === 'doc') v = V.docPage(b);
+  else if (a === 'mas') v = await moreView(b, q);
+  else v = V.home();
+  if (turn !== redraw) return;
+  const draw = () => { main.innerHTML = String(v); main.dataset.view = a; window.scrollTo(0, y); };
+  if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { try { await document.startViewTransition(draw).updateCallbackDone; } catch { draw(); } } else draw();
+  document.body.classList.toggle('legacy', !!S.legacy);
+  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs' }[a] || a;
+  document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
+  hydrate(); if (!keep) main.focus({ preventScroll: true });
+}
+async function moreView(b, q) {
+  if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
+  if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
+  if (b === 'misiones') return V.missions(); if (b === 'pintas') return V.pints(); if (b === 'bitacora') return V.journal();
+  if (b === 'presupuesto') { await Promise.race([loadRates(), new Promise(r => setTimeout(r, 1500))]); return V.budget(q, rates); }
+  if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
+  if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
+  if (b === 'admin') return V.adminPage(await pendingLog());
+  offline = await store.offlineState();
+  return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Listo para usar sin conexión');
+}
+const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
+async function show(img) { try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); img.classList.add('in'); } catch { img.remove(); } }
+function hydrate() {
+  main.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
+  const w = $('[data-wx]', main); if (w) weather(w);
+  const m = $('#map', main); if (m) import('./map.js').then(x => x.draw(m, S.places.filter(p => p.city_id === m.dataset.city && p.lat != null))).catch(() => m.remove());
+  const d = $('#pdf', main); if (d) openDoc(d); const v = $('#ver', main); if (v) v.textContent = 'Versión ' + VERSION;
+  if ($('#amt', main)) fx();
+  const n = $('[data-count]', main); if (n && !matchMedia('(prefers-reduced-motion: reduce)').matches && !hydrate.done) { hydrate.done = true; const to = +n.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 700); n.textContent = Math.round(to + (1 - k) ** 3 * Math.min(40, to)); if (k < 1 && n.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f); }
+}
+let ticking = false;
+addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
+addEventListener('hashchange', () => { closeSheet(); render(); });
+
+// ---------- Datos externos: solo se guardan con fecha y fuente ----------
+async function outside(key, url, hours, pick) {
+  const c = await kv.get(key); if (c && Date.now() - c.saved < hours * 36e5) return c.v;
+  try { const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); if (!r.ok) throw 0; const v = pick(await r.json()); await kv.set(key, { v, saved: Date.now() }); return v; } catch { return c?.v || null; }
+}
+const loadRates = async () => { rates = await outside('fx', 'https://open.er-api.com/v6/latest/USD', 12, j => { if (j.result !== 'success') throw 0; return { rates: Object.fromEntries(['EUR', 'GBP', 'CHF', 'ARS'].map(c => [c, j.rates[c]])), date: new Date(j.time_last_update_unix * 1000).toLocaleDateString('es-AR') }; }) || rates; return rates; };
+function fx() {
+  const a = $('#amt'); if (!a) return; const v = convert(+a.value, $('#from').value, $('#to').value, rates?.rates);
+  $('#conv').textContent = v == null ? '—' : new Intl.NumberFormat('es-AR', { style: 'currency', currency: $('#to').value, currencyDisplay: 'code' }).format(v);
+  $('#rate-info').innerHTML = String(rates ? html`Tipo del ${rates.date}. Fuente: <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a>.` : html`No hay un tipo de cambio guardado. Conectate para traerlo.`);
+}
+async function weather(el) {
+  const c = V.city(el.dataset.wx), p = V.now(); if (!c || c.lat == null || p.name !== 'durante' || V.forced()) return;
+  const w = await outside('wx:' + c.id, `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lng}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=${encodeURIComponent(c.tz)}`, 1, j => j);
+  if (!w || !el.isConnected) return; const i = w.daily.time.indexOf(D.localDay(c.tz)); if (i < 0 || sessionStorage.getItem('tab') === 'manana') return;
+  const k = w.current.weather_code, n = k < 2 ? 'sun' : k < 50 ? 'cloud' : (k > 70 && k < 78) || k === 85 || k === 86 ? 'snow' : 'rain';
+  el.innerHTML = String(html`${icon(n)}<strong>${Math.round(w.current.temperature_2m)}°</strong><small>Máx. ${Math.round(w.daily.temperature_2m_max[i])}° &nbsp; Mín. ${Math.round(w.daily.temperature_2m_min[i])}°</small><a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>`); el.hidden = false;
+}
+
+// ---------- Documentos ----------
+async function openDoc(el) {
+  const d = S.documents.find(x => x.id === el.dataset.id);
+  try { const b = await store.file(d.path); if (!el.isConnected) return; el.replaceChildren();
+    if (b.type.startsWith('image/')) { const i = new Image(); i.alt = d.title; i.src = await store.fileUrl(d.path); el.append(i); } else await (await import('./pdf.js')).pages(b, el);
+  } catch (e) { el.textContent = e instanceof Offline ? 'Este documento no está descargado y no hay conexión.' : 'No se pudo abrir el documento.'; }
+}
+async function sha(b) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join(''); }
+const pick = (accept, multiple = false) => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => ok([...i.files]); i.oncancel = () => ok([]); i.click(); });
+async function uploadDocs() {
+  const r = { subidos: 0, repetidos: 0, nuevos: 0 };
+  for (const f of await pick('application/pdf,image/jpeg,image/png,image/webp', true)) {
+    const h = await sha(f), known = S.documents.find(d => d.sha256 === h), ext = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/webp': 'webp' }[f.type] || 'jpg';
+    if (known?.path) { r.repetidos++; continue; }
+    const id = known?.id || uuid(), path = `docs/${id}.${ext}`, info = { path, mime: f.type, size: f.size };
+    if (known) { await change({ op: 'update', table: 'documents', match: { id }, version: known.version, patch: info, path, blob: f }); r.subidos++; }
+    else { await change({ op: 'insert', table: 'documents', row: { id, kind: 'otro', scope: 'family', title: f.name.replace(/\.[^.]+$/, ''), sha256: h, has_prices: true, source: 'Carga desde la app', ...info }, path, blob: f }); r.nuevos++; }
+  }
+  if (r.subidos + r.nuevos + r.repetidos) toast(`${r.subidos} vinculados, ${r.nuevos} nuevos (marcados “con importes” hasta que los revises), ${r.repetidos} repetidos.`);
+}
+async function uploadMedia() {
+  let n = 0; const media = new Set(settings().media || []); let hero = settings().hero;
+  for (const f of await pick('image/jpeg,image/webp,image/png', true)) {
+    const [, id, slot] = f.name.match(/^(.+)-(cover|hero)\.\w+$/) || [], c = V.city(id), home = /^inicio\./.test(f.name); if (!c && !home) { toast(`${f.name}: el nombre tiene que ser ciudad-cover.jpg, ciudad-hero.jpg o inicio.jpg`); continue; }
+    const path = `media/${c?.scope || 'family'}/${uuid()}.jpg`, blob = await shrink(f);
+    if (c) await change({ op: 'update', table: 'cities', match: { id }, patch: { [slot + '_path']: path }, path, blob });
+    else { hero = path; media.add(path); await change({ op: 'update', table: 'settings', match: { id: 1 }, patch: { data: { ...settings(), hero, media: [path] } }, path, blob }); }
+    n++;
+  }
+  if (n) toast(`${n} fotos listas.`);
+}
+async function importData() {
+  const [f] = await pick('application/json'); if (!f) return; const j = JSON.parse(await f.text()); let n = 0;
+  if (j.settings) await db.update('settings', { id: 1 }, { data: { ...settings(), ...j.settings } });
+  for (const t of ['cities', 'lodgings', 'events', 'guides', 'documents', 'expenses', 'budgets', 'places', 'missions', 'reminders']) for (const r of j[t] || []) { await db.insert(t, r); n++; }
+  await store.sync(); toast(`${n} registros procesados. Los que ya existían no se tocaron.`);
+}
+
+// ---------- Avisos push ----------
+async function pushPanel() {
+  if (!V.has('push') || !settings().vapid) return html`<p class="dim">Los recordatorios se ven acá al abrir la app.</p>`;
+  if (!('PushManager' in window)) return html`<div class="tip"><p>Para recibir notificaciones en iPhone, primero agregá la app a la pantalla de inicio: Compartir › Agregar a inicio.</p></div>`;
+  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  return s && Notification.permission === 'granted' ? html`<button class="btn ghost wide" data-act="push-off">Desactivar notificaciones en este teléfono</button>` : html`<button class="btn wide" data-act="push-on">Activar notificaciones</button>`;
+}
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') return toast('El permiso quedó desactivado. Se cambia en Ajustes del teléfono.');
+  const k = Uint8Array.from(atob(settings().vapid.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const s = (await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k })).toJSON();
+  await db.insert('push_subscriptions', { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }); toast('Notificaciones activadas.'); render(true);
+}
+async function pushOff() {
+  const s = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription(); if (!s) return;
+  try { await db.remove('push_subscriptions', { endpoint: s.endpoint }); } finally { await s.unsubscribe(); }
+}
+
+// ---------- Formularios ----------
+const cities = () => [['', 'Sin ciudad'], ...S.cities.map(c => [c.id, c.name])], scopeOf = id => V.city(id)?.scope || 'family', cur = ['EUR', 'GBP', 'CHF', 'USD', 'ARS'];
+const today = () => { const p = V.now(); return p.day || D.localDay(); }, here = () => V.now().city?.id || '';
+const ST = ['confirmado', 'planificado', 'opcional', 'libre', 'pendiente', 'cancelado'], TZ = () => [...new Set([D.HOME_TZ, ...S.cities.map(c => c.tz)])];
+const done = ok => toast(ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
+async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true); }
+async function photo(f) { if (!f) return {}; const path = `photos/${me().user_id}/${uuid()}.jpg`; return { path, blob: await shrink(f) }; }
+const F = {
+  event(e) {
+    const d = e?.details || {}, v = { status: 'planificado', kind: 'actividad', day: today(), tz: V.city(here())?.tz, city_id: here(), ...e, asientos: d.asientos, equipaje: d.equipaje, terminal: d.terminal, notas: d.notas, salida_alojamiento: d.salida_alojamiento };
+    form(e ? 'Editar' : 'Agregar al itinerario', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['vuelo', 'tren', 'traslado', 'tour', 'actividad', 'comida', 'libre']], ['status', 'Estado', 'select', ST], ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true], ['starts', 'Hora de inicio', 'time'], ['part', 'Sin hora: momento del día', 'select', ['', 'Mañana', 'Mediodía', 'Tarde', 'Noche']], ['tz', 'Zona horaria', 'select', TZ()], ['end_day', 'Fecha de fin', 'date'], ['ends', 'Hora de fin', 'time'], ['end_tz', 'Zona horaria de fin', 'select', ['', ...TZ()]], ['place', 'Lugar o punto de encuentro'], ['provider', 'Proveedor'], ['description', 'Descripción', 'area'], ['asientos', 'Asientos'], ['equipaje', 'Equipaje'], ['terminal', 'Terminal'], ['salida_alojamiento', 'Hora sugerida para salir del alojamiento', 'time'], ['notas', 'Notas (sin importes: las ve toda la familia)', 'area'], ['source', 'Fuente del dato']], v, async o => {
+      const details = { ...d }; for (const k of ['asientos', 'equipaje', 'terminal', 'notas', 'salida_alojamiento']) { if (o[k]) details[k] = o[k]; else delete details[k]; delete o[k]; }
+      const row = { ...o, details, scope: e?.scope || scopeOf(o.city_id) };
+      if (e?.starts && o.starts && (e.starts !== o.starts || e.ends !== o.ends)) row.previous = { starts: e.starts, ends: e.ends, source: o.source };
+      if (o.place !== e?.place) row.maps_query = o.place; await save('events', row, e);
+    });
+  },
+  lodging(l) { form('Alojamiento', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['status', 'Estado', 'select', ['confirmado', 'alternativa', 'pendiente', 'cancelado']], ['address', 'Dirección'], ['checkin_date', 'Entrada', 'date', true], ['checkin_time', 'Hora de entrada'], ['checkout_date', 'Salida', 'date', true], ['checkout_time', 'Hora de salida'], ['instructions', 'Cómo entrar', 'area'], ['contact', 'Contacto'], ['source', 'Fuente']], l || { status: 'confirmado', city_id: here() }, o => save('lodgings', { ...o, maps_query: o.address, scope: scopeOf(o.city_id) }, l)); },
+  place(p) { form(p ? 'Editar lugar' : 'Sumar un lugar', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['category', 'Tipo', 'select', ['Descubrimiento', 'Restaurante', 'Pub', 'Café', 'Monumento', 'Museo', 'Mirador', 'Paseo', 'Compras', 'Otro']], ['note', '¿Por qué interesa?', 'area'], ['address', 'Dirección'], ['source_url', 'Enlace (https)', 'url'], ['photo', 'Foto', 'photo'], ...(p ? [] : [['gps', 'Guardar mi ubicación actual', 'check']])], p || { city_id: here() || S.cities[0]?.id }, async o => { const x = await photo(o.photo); delete o.photo; if (o.gps) { const g = await locate(); o.lat = g.lat; o.lng = g.lng; } delete o.gps; if (x.path) o.photo_path = x.path; await save('places', { ...o, scope: scopeOf(o.city_id), ...(p ? {} : { created_by: me().user_id }) }, p, x); }); },
+  memory(kind = 'recuerdo', base = {}) { form(kind === 'pinta' ? settings().pints || 'Registro voluntario' : kind === 'mision' ? 'Misión cumplida' : 'Guardar un recuerdo', [['photo', 'Foto (opcional)', 'photo'], ['body', kind === 'pinta' ? 'Comentario (opcional)' : 'Anécdota (opcional)', 'area'], ...(kind === 'pinta' ? [['place', 'Pub']] : []), ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true]], { day: today(), city_id: here(), ...base }, async o => { const x = await photo(o.photo); delete o.photo; if (kind === 'recuerdo' && !x.path && !o.body) throw Error('Agregá una foto o un texto.'); await save('journal', { ...base, ...o, kind, scope: scopeOf(o.city_id), user_id: me().user_id, photo_path: x.path || null, created_at: new Date().toISOString() }, null, x); }); },
+  expense(e) { form(e ? 'Editar gasto' : 'Registrar gasto', [['concept', 'Concepto', 'text', true], ['amount', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur], ['status', 'Estado', 'select', ['pagado', 'pendiente', 'estimado']], ['category', 'Categoría', 'select', ['Transporte', 'Alojamiento', 'Comida', 'Actividades', 'Compras', 'Otros']], ['city_id', 'Ciudad', 'select', cities()], ['paid_on', 'Fecha de pago', 'date'], ['due_on', 'Fecha de cobro prevista', 'date'], ['payer', 'Quién pagó'], ['usd_charged', 'USD realmente debitados', 'number'], ['refunded', 'Reintegrado (misma moneda)', 'number'], ['alternative', 'Es una alternativa: no sumar', 'check'], ['notes', 'Notas', 'area'], ['photo', 'Foto del comprobante', 'photo']], e || { currency: 'EUR', status: 'pagado', paid_on: D.localDay(), city_id: here(), category: 'Comida' }, async o => { const x = await photo(o.photo); delete o.photo; o.refunded ||= 0; if (x.path) o.photo_path = x.path; await save('expenses', { ...o, scope: e?.scope || (location.hash.includes('tramo=solo') ? 'solo' : scopeOf(o.city_id)) }, e, x); }); },
+  doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
+  receipt() { form('Agregar un comprobante', [['title', 'Qué es', 'text', true], ['photo', 'Foto', 'photo'], ['city_id', 'Ciudad', 'select', cities()]], { city_id: here() }, async o => { const x = await photo(o.photo); if (!x.path) throw Error('Falta la foto.'); done(await change({ op: 'insert', table: 'documents', row: { id: uuid(), title: o.title, city_id: o.city_id, kind: 'recibo', has_prices: true, scope: 'family', path: x.path, mime: 'image/jpeg', created_by: me().user_id }, ...x })); render(true); }); },
+  reminder() { form('Recordatorio', [['title', 'Título (sin códigos ni importes)', 'text', true], ['day', 'Fecha', 'date', true], ['time', 'Hora', 'time', true], ['tz', 'Zona horaria', 'select', TZ()], ['who', 'Para', 'select', [['family', 'Toda la familia'], ['money', 'Quien ve el presupuesto'], ['solo', 'Solo yo']]]], { day: today(), tz: D.HOME_TZ }, o => save('reminders', { title: o.title, scope: o.who === 'solo' ? 'solo' : 'family', money: o.who === 'money', fires_at: D.instant(o.day, o.time, o.tz).toISOString() })); },
+  member(m) { form(m.display_name, [['display_name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar'], ['admin', 'Administrador']]], ['access_from', 'No puede entrar antes del', 'date']], m, async o => { await db.update('members', { user_id: m.user_id }, o); await store.sync(); render(true); }); },
+  link() { form('Vincular una cuenta', [['email', 'Correo de la cuenta', 'email', true], ['name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar']]], ['from', 'No puede entrar antes del', 'date']], {}, async o => { await db.rpc('link_member', { p_email: o.email, p_name: o.name, p_initials: o.initials, p_role: o.role, p_from: o.from }); await store.sync(); render(true); toast('Cuenta vinculada, todavía sin acceso.'); }); },
+};
+const pendingLog = async () => { try { return await db.list('change_log', 'select=*&reconciled_at=is.null&order=id.desc&limit=50'); } catch { return []; } };
+const locate = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), () => no(Error('No se pudo obtener la ubicación.')), { timeout: 12000, maximumAge: 60000 }) : no(Error('Este teléfono no informa la ubicación.')));
+async function nearby(cid) {
+  const el = $('#nearby'), n = nextEvent(S.events), left = n ? D.duration(Date.now(), n.at) : ''; let at = null; try { at = await locate(); } catch { /* se ordena sin distancia */ }
+  const l = S.places.filter(p => p.city_id === cid).map(p => ({ p, d: at && p.lat != null ? km(at, p) : null })).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9)).slice(0, 5);
+  el.innerHTML = String(html`<section class="tip">${n ? html`<p>Hasta <b>${n.e.title}</b> faltan ${left}.</p>` : ''}${l.length ? l.map(x => V.placeRow(x.p, x.d == null ? 'Sin distancia' : `A ${showKm(x.d)} en línea recta`)) : html`<p>No hay lugares guardados en esta ciudad.</p>`}<p class="dim">${at ? 'Tu ubicación no se guarda. ' : 'Sin ubicación: no se ordenan por cercanía. '}Los horarios de apertura no están verificados.</p></section>`);
+}
+async function slides() {
+  const l = S.journal.filter(j => j.photo_path && j.scope === 'family').sort((a, b) => a.day.localeCompare(b.day)); let i = 0; const d = sheet('Nuestro viaje', ''); d.classList.add('full'); d.addEventListener('close', () => d.classList.remove('full'), { once: true });
+  const draw = async () => { const j = l[i], u = await store.fileUrl(j.photo_path); $('.sheet-body', d).innerHTML = String(html`<img src="${u}" alt="${j.body || ''}"><p><b>${V.city(j.city_id)?.name || ''}</b> ${D.dayMonth(j.day)}</p><p>${j.body || ''}</p><div class="row"><button class="btn ghost" data-s="-1">Anterior</button><span>${i + 1} / ${l.length}</span><button class="btn" data-s="1">Siguiente</button></div>`); d.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { i = (i + +b.dataset.s + l.length) % l.length; draw(); }; }); }; draw();
+}
+
+// ---------- Acciones ----------
+const find = (t, id) => S[t].find(x => x.id === id);
+const A = {
+  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
+  copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
+  vote: async b => { const m = { place_id: b.id, user_id: me().user_id }, on = S.place_votes.some(v => v.place_id === m.place_id && v.user_id === m.user_id); const p = change(on ? { op: 'delete', table: 'place_votes', match: m } : { op: 'insert', table: 'place_votes', row: m }); render(true); await p; render(true); },
+  mission: async b => { const j = S.journal.find(x => x.mission_id === b.id && x.user_id === me().user_id); if (!j) return F.memory('mision', { mission_id: b.id, city_id: find('missions', b.id).city_id || here() }); if (await ask('¿Desmarcar la misión?', 'También se borra su foto de la bitácora.', 'Desmarcar')) A.drop({ t: 'journal', id: j.id }); },
+  del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },
+  drop: async b => { done(await change({ op: 'delete', table: b.t, match: { id: b.id } })); render(true); },
+  'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
+  'new-memory': b => F.memory('recuerdo', b.event ? { event_id: b.event, city_id: find('events', b.event)?.city_id } : {}), 'new-pint': () => F.memory('pinta'), 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
+  'new-receipt': () => F.receipt(), 'new-reminder': () => F.reminder(), 'link-member': () => F.link(), 'edit-member': b => F.member(V.person(b.id)), show: slides, nearby: b => nearby(b.city),
+  'new-mission': () => form('Nueva misión', [['title', 'Misión', 'text', true], ['hint', 'Pista'], ['city_id', 'Ciudad', 'select', cities()], ['secret', 'Secreta hasta llegar a la ciudad', 'check']], {}, o => save('missions', { ...o, scope: scopeOf(o.city_id), position: 100 })),
+  'edit-budget': b => { const x = S.budgets.find(y => y.scope === b.v); form('Presupuesto inicial', [['initial', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur]], x || { currency: 'USD' }, async o => { await change(x ? { op: 'update', table: 'budgets', match: { scope: b.v }, patch: o } : { op: 'insert', table: 'budgets', row: { scope: b.v, ...o } }); render(true); }); },
+  'toggle-member': async b => { const m = V.person(b.id); if (!await ask(m.active ? '¿Quitar el acceso?' : '¿Habilitar el acceso?', m.active ? `${m.display_name} deja de ver el viaje. La copia sin conexión de su teléfono se borra la próxima vez que la app se conecte.` : `${m.display_name} va a poder ver el viaje ${m.access_from ? 'desde el ' + D.longDay(m.access_from) : 'desde ahora'}.`, m.active ? 'Quitar' : 'Habilitar')) return; await db.update('members', { user_id: b.id }, { active: !m.active }); await store.sync(); render(true); },
+  'upload-docs': async () => { await uploadDocs(); render(true); }, 'upload-media': async () => { await uploadMedia(); render(true); }, import: async () => { await importData(); render(true); },
+  reconcile: async b => {
+    const [l] = await db.list('change_log', `select=*&id=eq.${+b.n}`); if (!l) return;
+    if (l.action !== 'DELETE') await db.update(l.tbl, { id: l.row_id }, { sync_state: 'conciliado' });
+    await db.update('change_log', { row_id: l.row_id }, { reconciled_at: new Date().toISOString() }); // incluye los cambios previos de la misma fila
+    await store.sync(); render(true);
+  },
+  'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
+  download: async b => { const p = $('progress', main); try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
+  retry: async b => { await store.retry(+b.n); render(true); }, discard: async b => { await store.discard(+b.n); await store.sync(); render(true); },
+  code: async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet(d.passenger || d.title, html`<div id="code"></div>`); el.classList.add('full', 'white'); el.addEventListener('close', () => el.classList.remove('full', 'white'), { once: true }); await (await import('./pdf.js')).crop(f, d.code_box, $('#code')); navigator.wakeLock?.request('screen').catch(() => {}); },
+  'mark-code': async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet('Marcá el código', html`<p class="dim">Tocá una esquina del código y después la opuesta.</p><div id="mark"></div>`); el.classList.add('full'); el.addEventListener('close', () => el.classList.remove('full'), { once: true }); const box = await (await import('./pdf.js')).mark(f, $('#mark')); closeSheet(); await save('documents', { code_box: box }, d); },
+  'save-doc': async b => { const d = find('documents', b.id), f = await store.file(d.path), name = `${d.title}.${d.path.split('.').pop()}`, F1 = new File([f], name, { type: f.type }); if (navigator.canShare?.({ files: [F1] })) { try { await navigator.share({ files: [F1] }); } catch { /* cancelado */ } return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); },
+  'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
+  logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
+};
+document.addEventListener('click', async e => {
+  const r = e.target.closest('a[data-replace]'); if (r) { e.preventDefault(); location.replace(r.hash); return; }
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); }
+});
+document.addEventListener('input', e => { if (e.target.closest('.conv')) fx(); });
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.filter) { const { q } = route(); t.value ? q.set(t.dataset.filter, t.value) : q.delete(t.dataset.filter); location.hash = '#/docs?' + q; }
+  if (t.dataset.flag) { const m = V.person(t.dataset.id); try { await db.update('members', { user_id: m.user_id }, { flags: { ...m.flags, [t.dataset.flag]: t.checked } }); await store.sync(); toast('Función actualizada.'); } catch { t.checked = !t.checked; toast('No se pudo cambiar. Revisá la conexión.'); } }
+  if ('day' in t.dataset) { t.value ? sessionStorage.setItem('dia', t.value) : sessionStorage.removeItem('dia'); toast(t.value ? 'Simulando ese día. Mirá Inicio.' : 'Volviste a la fecha real.'); }
+});
+$('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
+
+// ---------- Sesión ----------
+function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildren(); gate.hidden = false; $('#status').textContent = msg; document.title = 'Acceso privado'; }
+function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; render(); }
+async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); await auth.logout(); gateOn(msg); }
+const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
+async function refresh(first) {
+  try { await store.sync(); document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open) render(true); } else enter(); }
+  catch (e) {
+    if (e instanceof store.NoAccess) return leave(denied);
+    if (!auth.user) return gateOn('Tu sesión venció. Ingresá de nuevo.');
+    document.body.classList.add('off'); if (first && gate.hidden === false) gateOn(e instanceof Offline ? 'Sin conexión y sin una copia guardada en este teléfono.' : 'No se pudo cargar. Probá de nuevo.');
+  }
+}
+auth.onExpire(async () => { await store.wipe(); gateOn('Tu sesión venció. Ingresá de nuevo.'); });
+$('#form').onsubmit = async e => {
+  e.preventDefault(); const go = $('#go'), pw = $('#pw').value; go.disabled = true; $('#pw').value = ''; $('#status').textContent = 'Verificando…';
+  try { await store.wipe(); await auth.login($('#email').value.trim(), pw); await store.sync(); enter(); }
+  catch (x) { if (auth.user) await auth.logout(); gateOn(x instanceof store.NoAccess ? denied : x instanceof Offline ? 'No hay conexión.' : x instanceof ApiError && x.status < 500 ? 'No se pudo ingresar. Verificá tus datos.' : 'El servicio no responde. Probá más tarde.'); } finally { go.disabled = false; }
+};
+addEventListener('online', () => refresh()); addEventListener('offline', () => document.body.classList.add('off'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.user && gate.hidden && Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { type: 'module' }).then(r => {
+  const offer = w => toast('Hay una versión nueva.', { label: 'Actualizar', run: () => w.postMessage('activar') });
+  if (r.waiting && navigator.serviceWorker.controller) offer(r.waiting);
+  r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); }); });
+  let had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); had = true; });
+}).catch(() => {});
+
+if (auth.load()?.user) { if (await store.loadCache()) enter(); await refresh(true); } else gateOn();
