@@ -3,9 +3,10 @@ import { start, server, blobs, pool } from './support/server.js'; import { ids }
 const { chromium } = createRequire(import.meta.url)('playwright'); const U = 'http://localhost:4173/'; let b; const shots = 'capturas'; fs.mkdirSync(shots, { recursive: true });
 before(async () => { await start(); b = await chromium.launch(); const p = await b.newPage(); await p.setContent('<h1>PASAJE DE PRUEBA</h1><div style="width:200px;height:200px;background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 10px)"></div>'); blobs.set('docs/a.pdf', { type: 'application/pdf', data: await p.pdf() }); await p.close(); });
 after(async () => { await b.close(); server.closeAllConnections(); server.close(); await pool.end(); });
-async function open(who, when = '2040-01-01T15:00:00Z', opt = {}) {
+async function open(who, when = '2040-01-01T15:00:00Z', { primera, ...opt } = {}) {
   const c = await b.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ...opt }), p = await c.newPage(); p.setDefaultTimeout(8000); p.errs = []; p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) p.errs.push(m.text()); });
   await p.route(/open-meteo|er-api|openfreemap/, r => r.request().url().includes('er-api') ? r.fulfill({ json: { result: 'success', time_last_update_unix: 2208988800, rates: { EUR: 0.9, GBP: 0.8, CHF: 0.85, ARS: 1500 } } }) : r.request().url().includes('meteo') ? r.fulfill({ json: { current: { temperature_2m: 16.6, weather_code: 2 }, daily: { time: ['2040-03-03', '2040-03-04'], temperature_2m_max: [19, 18], temperature_2m_min: [11, 10] } } }) : r.abort());
+  if (!primera) await p.addInitScript(() => { if (!sessionStorage.getItem('visto')) { sessionStorage.setItem('visto', '1'); localStorage.setItem('prefs', '{"bienvenida":"lista"}'); } });
   await p.clock.install({ time: new Date(when) }); await p.goto(U); if (who) { await p.fill('#email', who + '@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); } return p;
 }
 const foto = async t => { const q = await b.newPage({ viewport: { width: 640, height: 400 } }); await q.setContent(`<body style="margin:0;background:linear-gradient(#58a,#a85);font:60px sans-serif">${t}`); const d = await q.screenshot({ type: 'jpeg' }); await q.close(); return d; };
@@ -15,7 +16,7 @@ const stored = p => p.evaluate(() => new Promise(ok => { const r = indexedDB.ope
 
 test('la página pública no revela nada', async () => { const p = await open(); await p.waitForSelector('#gate:not([hidden])'); assert.equal(await p.title(), 'Acceso privado'); assert.match(await p.innerText('body'), /^ACCESO\s+PRIVADO/); await p.screenshot({ path: shots + '/acceso.png' }); assert.deepEqual(p.errs, []); await p.context().close(); });
 test('clave incorrecta, cuenta sin membresía y cuenta con fecha futura no entran', async () => {
-  const p = await open(); await p.fill('#email', 'admin@example.test'); await p.fill('#pw', 'mala'); await p.click('#go'); await p.waitForFunction(() => /No se pudo/.test(document.querySelector('#status').textContent));
+  const p = await open(undefined, undefined, { primera: true }); await p.fill('#email', 'admin@example.test'); await p.fill('#pw', 'mala'); await p.click('#go'); await p.waitForFunction(() => /No se pudo/.test(document.querySelector('#status').textContent));
   for (const w of ['outsider', 'later']) { await p.fill('#email', w + '@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.waitForFunction(() => /no tiene acceso/.test(document.querySelector('#status').textContent)); assert.equal((await stored(p)).n, 0); assert.equal(await p.evaluate(() => localStorage.length), 0); } await p.context().close();
 });
 test('inicio previo, navegación y ausencia de importes para la familia', async () => {
@@ -34,14 +35,14 @@ test('sin conexión: abre, conserva sesión, muestra el PDF, encola y envía des
   await go(p, '#/doc/30000000-0000-4000-8000-000000000001'); await p.waitForSelector('#pdf canvas'); await p.screenshot({ path: shots + '/sin-conexion.png' });
   await go(p, '#/mas/bitacora'); await p.click('[data-act=new-memory]'); await p.fill('[name=body]', 'Recuerdo sin red'); await p.click('#sheet .form .btn'); await p.waitForFunction(() => /Recuerdo sin red/.test(document.querySelector('#main').innerText)); assert.equal((await stored(p)).outbox, 1);
   await p.context().setOffline(false); await p.waitForFunction(() => !document.body.classList.contains('off')); assert.equal((await pool.query(`select count(*)::int n from journal where body='Recuerdo sin red'`)).rows[0].n, 1); assert.equal((await stored(p)).outbox, 0);
-  await go(p, '#/mas'); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); assert.equal((await stored(p)).n, 0); assert.equal(await p.evaluate(() => localStorage.length), 0);
+  await go(p, '#/mas/cuenta'); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); assert.equal((await stored(p)).n, 0); assert.equal(await p.evaluate(() => localStorage.length), 0);
   const c = await p.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; }); assert.equal(c.filter(u => /\/api\//.test(u)).length, 0); assert.deepEqual(p.errs, []); await p.context().close();
 });
 test('revocar el acceso borra la copia local al reconectar', async () => {
   const p = await open('family'); await p.waitForSelector('.count'); await pool.query('update members set active=false where user_id=$1', [ids.family]); await p.reload(); await p.waitForSelector('#gate:not([hidden])'); await p.waitForFunction(() => /no tiene acceso/.test(document.querySelector('#status').textContent)); assert.equal((await stored(p)).n, 0); await pool.query('update members set active=true where user_id=$1', [ids.family]); await p.context().close();
 });
 test('cambiar de cuenta no mezcla datos', async () => {
-  const p = await open('admin'); await p.waitForSelector('.count'); await go(p, '#/mas'); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); await p.fill('#email', 'family@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.waitForSelector('.count,.pad'); assert.doesNotMatch((await stored(p)).txt, /Ciudad Tres|"amount"/); await p.context().close();
+  const p = await open('admin'); await p.waitForSelector('.count'); await go(p, '#/mas/cuenta'); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); await p.fill('#email', 'family@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.waitForSelector('.count,.pad'); assert.doesNotMatch((await stored(p)).txt, /Ciudad Tres|"amount"/); await p.context().close();
 });
 test('presupuesto: acceso familiar, separación por estado y alta', async () => {
   const p = await open('budget'); await p.waitForSelector('.count'); await go(p, '#/mas/presupuesto'); await p.waitForSelector('.total'); await p.waitForTimeout(300); const t = await text(p); assert.match(t, /PAGADO\s+EUR\s100,00/); assert.match(t, /PENDIENTE DE COBRO\s+GBP\s500,00/); assert.doesNotMatch(t, /CHF/); await p.screenshot({ path: shots + '/presupuesto.png', fullPage: true });
@@ -107,4 +108,25 @@ test('ciudad: nombre arriba, país una sola vez y fotos que se deslizan', async 
   assert.equal((await text(p)).match(/País A/gi).length, 1); assert.equal(await p.innerText('.top h1'), 'CIUDAD UNO.'); assert.equal(await p.innerText('.cap'), 'La plaza');
   await p.evaluate(() => { const g = document.querySelector('.slides'); g.scrollTo({ left: g.clientWidth, behavior: 'instant' }); }); await p.waitForFunction(() => document.querySelector('.cap').textContent === 'El puente');
   assert.match(await text(p), /La plaza, Ana · CC0; El puente, Luis · CC0/); await p.screenshot({ path: shots + '/ciudad.png' }); assert.deepEqual(p.errs, []); await p.context().close();
+});
+
+test('más: tarjetas, emergencias, configuración y laboratorio solo para administrar', async () => {
+  const p = await open('family'); await p.waitForSelector('.count'); await go(p, '#/mas/cambio'); await p.waitForFunction(() => /ARS/.test(document.querySelector('#conv').textContent)); await go(p, '#/mas'); const t = await text(p);
+  assert.match(t, /CONVERSOR[\s\S]*1 EUR = 1\.667 ARS[\s\S]*PASAPORTE DE AVENTURAS[\s\S]*NUESTROS RECUERDOS[\s\S]*Asistencia y emergencias[\s\S]*Frases útiles[\s\S]*CONFIGURACIÓN[\s\S]*Viaje sin conexión[\s\S]*Notificaciones[\s\S]*Mi cuenta[\s\S]*Preferencias/); assert.doesNotMatch(t, /Laboratorio|Presupuesto/);
+  await p.screenshot({ path: shots + '/mas.png', fullPage: true }); await go(p, '#/mas/preferencias'); await p.selectOption('[data-pref=from]', 'GBP'); await go(p, '#/mas/cambio'); assert.equal(await p.inputValue('#from'), 'GBP'); await go(p, '#/mas/cuenta'); assert.match(await text(p), /family@example\.test/); assert.deepEqual(p.errs, []); await p.context().close();
+  const a = await open('admin'); await a.waitForSelector('.count'); await go(a, '#/mas'); assert.match(await text(a), /Laboratorio y administración/); await a.context().close();
+});
+test('documentos: próximo pasaje, ciudades desplegables, buscador y tipos', async () => {
+  const p = await open('budget'); await p.waitForSelector('.count'); await go(p, '#/docs'); assert.match(await p.innerText('.next-t'), /PRÓXIMO PASAJE\s+Vuelo de prueba[\s\S]*09:00[\s\S]*Fede/);
+  assert.match(await p.innerText('.city-docs'), /Ciudad Uno/); assert.doesNotMatch(await text(p), /Pasaje solo|Ciudad Tres/); await p.fill('#doc-q', 'AEROLÍNEA fede'); assert.equal(await p.locator('#doc-list .doc').count(), 1); assert.match(await p.innerText('#doc-list'), /Pasaje sin importe/);
+  await p.fill('#doc-q', 'zzz'); assert.match(await p.innerText('#doc-list'), /Sin resultados/); await p.fill('#doc-q', ''); await p.click('[data-act=doc-kind][data-v=recibo]'); assert.match(await p.innerText('#doc-list'), /Recibo con importe/); assert.doesNotMatch(await p.innerText('#doc-list'), /Pasaje sin importe/);
+  await p.click('[data-act=doc-kind][data-v=""]'); await p.screenshot({ path: shots + '/docs.png' }); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('bienvenida: aparece la primera vez, guía según el teléfono y se puede volver a abrir', async () => {
+  const android = 'Mozilla/5.0 (Linux; Android 15; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36', ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  for (const [userAgent, r] of [[android, /Samsung Internet[\s\S]*Pantalla de inicio/], [ios, /Safari[\s\S]*Agregar a inicio/]]) {
+    const p = await open('family', undefined, { primera: true, userAgent }); await p.waitForSelector('.steps'); assert.match(await text(p), r); await p.screenshot({ path: shots + `/bienvenida-${userAgent === ios ? 'ios' : 'samsung'}.png` });
+    if (userAgent === android) { await p.evaluate(() => { const e = new Event('beforeinstallprompt'); e.prompt = () => { window.pidio = true; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); dispatchEvent(e); }); await p.click('[data-act=install]'); assert.equal(await p.evaluate(() => window.pidio), true); }
+    await p.click('[data-act=welcome-done]'); await p.waitForSelector('.count'); await p.reload(); await p.waitForSelector('.count'); await go(p, '#/mas/preferencias'); await p.click('text=Instalar y activar'); await p.waitForSelector('.steps'); assert.deepEqual(p.errs, []); await p.context().close();
+  }
 });

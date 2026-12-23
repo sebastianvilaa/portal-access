@@ -49,3 +49,28 @@ export const money = role => role === 'admin' || role === 'budget';
 /** Quien ve el original de un pasaje no necesita además su copia sin importes. */
 export const COPY = 'Copia sin importes';
 export const withoutCopies = docs => docs.filter(d => d.source !== COPY || !docs.some(o => o.has_prices && o.event_id === d.event_id && o.passenger === d.passenger));
+
+// ---------- Documentos ----------
+export const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Documentos que sirven para un evento. Un mismo billete puede cubrir varios vuelos: details.pasaje_de apunta al primero. */
+export function docsFor(e, docs) {
+  const d = e.details || {};
+  return docs.filter(x => x.event_id && (x.event_id === e.id || x.event_id === d.pasaje_de) && !(d.viajan && x.passenger && !d.viajan.includes(x.passenger)));
+}
+/** Próximo traslado con pasaje cargado. Se mantiene hasta la hora de llegada. */
+export function nextTicket(events, docs, now = new Date()) {
+  const tickets = docs.filter(d => d.kind === 'pasaje');
+  return [...events].filter(e => e.status !== 'cancelado').sort(byTime).map(e => ({ e, docs: docsFor(e, tickets), until: e.ends ? instant(e.end_day || e.day, e.ends, e.end_tz || e.tz) : instant(e.end_day || e.day, '23:59', e.end_tz || e.tz) }))
+    .find(x => x.docs.length && x.until > now) || null;
+}
+/** Agrupa por ciudad y en orden cronológico. Los pasajes de un mismo viaje forman una sola fila. */
+export function docGroups(docs, events, cities) {
+  const ev = new Map(events.map(e => [e.id, e])), rows = new Map();
+  for (const d of docs) {
+    const e = ev.get(d.event_id), k = e && d.kind === 'pasaje' ? `${e.id} ${norm(d.title)}` : d.id;
+    if (!rows.has(k)) rows.set(k, { key: k, kind: d.kind, title: d.title, event: e || null, city: d.city_id || e?.city_id || '', docs: [] });
+    rows.get(k).docs.push(d);
+  }
+  const at = r => r.event ? sortKey(r.event) : '9999', order = [...cities.map(c => c.id), ''];
+  return order.map(id => ({ id, name: cities.find(c => c.id === id)?.name || 'Generales', items: [...rows.values()].filter(r => (order.includes(r.city) ? r.city : '') === id).sort((a, b) => at(a).localeCompare(at(b)) || a.title.localeCompare(b.title)).map(r => ({ ...r, docs: r.docs.sort((a, b) => String(a.passenger || '').localeCompare(String(b.passenger || ''))) })) })).filter(g => g.items.length);
+}

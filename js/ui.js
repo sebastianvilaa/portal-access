@@ -14,12 +14,16 @@ const P = {
   pin: '<path d="M12 21s7-6.3 7-11.5a7 7 0 0 0-14 0C5 14.700 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.400"/>', ticket: '<path d="M3 7h18v3.500a1.500 1.500 0 0 0 0 3V17H3v-3.500a1.500 1.500 0 0 0 0-3zM14.500 7v10" stroke-dasharray="none"/>',
   nav: '<path d="M21 3 3 10.500l7.500 3L13.500 21z"/>', mark: '<path d="M6 3h12v18l-6-4.500L6 21z"/>', bed: '<path d="M3 19v-6h18v6M3 16.500h18M5 13V6h14v7M8 13v-2.500h8V13"/>',
   plane: '<path d="M10.500 13.500 3 11l1.500-1.500 7.500.500 4.500-4.500c1-1 2.700-1.300 3.200-.800s.200 2.200-.800 3.200L14.500 12.400l.500 7.100L13.500 21z"/>', train: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4M8.500 14h.010M15.500 14h.010"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.500-4.500 3.500-7 8-7s7.500 2.500 8 7"/>', sos: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M7 12h10"/>', chat: '<path d="M4 4h16v12H10l-4 4v-4H4z"/>', search: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>', pint: '<path d="M6 3h12l-1.500 18h-9zM6.500 8h11"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
   star: '<path d="m12 3 2.700 5.800 6.300.800-4.600 4.300 1.200 6.200L12 17l-5.600 3.100 1.200-6.200L3 9.600l6.300-.800z"/>', plus: '<path d="M12 4v16M4 12h16"/>', x: '<path d="M5 5l14 14M19 5 5 19"/>', edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
   down: '<path d="M12 3v12M6 10l6 6 6-6M4 21h16"/>', check: '<path d="m4 12.500 5.500 5.500L20 6.500"/>', cam: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>', lock: '<rect x="5" y="11" width="14" height="10"/><path d="M8 11V7.500a4 4 0 0 1 8 0V11"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>', cloud: '<path d="M7 18a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 18z"/>', rain: '<path d="M7 14a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 14zM8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
   snow: '<path d="M7 14a4 4 0 0 1 0-8 5.500 5.500 0 0 1 10.600 1.200A3.500 3.500 0 0 1 17.500 14zM8 18h.010M12 20h.010M16 18h.010"/>',
 };
 export const icon = (n, cls = '') => raw(`<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || P.mark}</svg>`);
+/** Preferencias de este teléfono. No incluyen datos del viaje. */
+export const prefs = { get: () => { try { return JSON.parse(localStorage.getItem('prefs')) || {}; } catch { return {}; } }, set: v => { try { localStorage.setItem('prefs', JSON.stringify({ ...prefs.get(), ...v })); } catch { /* modo privado */ } } };
+export const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let tt;
 export function toast(msg, action) {
   const t = $('#toast'); t.replaceChildren(document.createTextNode(msg)); t.hidden = false; clearTimeout(tt);

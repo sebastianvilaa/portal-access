@@ -25,3 +25,12 @@ test('la copia sin importes solo aparece para quien no ve el original', async ()
   assert.deepEqual(withoutCopies([original, copia, otra]).map(d => d.id), ['o', 'd']);
   assert.deepEqual(withoutCopies([copia, otra]).map(d => d.id), ['c', 'd']);
 });
+
+test('documentos: un billete cubre varios vuelos y respeta quién viaja', () => {
+  const ev = (id, day, starts, ends, details = {}) => ({ id, day, starts, ends, tz: 'UTC', title: id, status: 'confirmado', details, city_id: 'a' });
+  const events = [ev('v3', '2040-03-09', '12:00', '19:00', { pasaje_de: 'v1', viajan: ['Ana'] }), ev('v1', '2040-03-01', '10:00', '12:00'), ev('v2', '2040-03-02', '10:00', '12:00', { pasaje_de: 'v1' })];
+  const docs = [{ id: 'd1', kind: 'pasaje', event_id: 'v1', passenger: 'Ana', title: 'T', city_id: 'a' }, { id: 'd2', kind: 'pasaje', event_id: 'v1', passenger: 'Beto', title: 'T', city_id: 'a' }, { id: 'd3', kind: 'asistencia', title: 'Póliza', city_id: null }];
+  const n = s => { const x = L.nextTicket(events, docs, new Date(s)); return x && [x.e.id, ...x.docs.map(d => d.id)]; };
+  assert.deepEqual(n('2040-02-01T00:00:00Z'), ['v1', 'd1', 'd2']); assert.deepEqual(n('2040-03-01T11:00:00Z'), ['v1', 'd1', 'd2']); assert.deepEqual(n('2040-03-01T13:00:00Z'), ['v2', 'd1', 'd2']); assert.deepEqual(n('2040-03-03T00:00:00Z'), ['v3', 'd1']); assert.equal(n('2040-03-10T00:00:00Z'), null);
+  assert.deepEqual(L.docGroups(docs, events, [{ id: 'a', name: 'A' }]).map(g => [g.name, g.items.map(i => i.docs.length)]), [['A', [2]], ['Generales', [1]]]); assert.equal(L.norm('Dublín'), 'dublin');
+});
