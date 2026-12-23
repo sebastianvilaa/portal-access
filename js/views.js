@@ -157,7 +157,7 @@ export function more(state) {
   ${has('juegos') ? html`${item('misiones', 'check', 'Side Quests', 'Misiones opcionales')}${item('pintas', 'star', settings().pints || 'Registro voluntario', 'Sin metas ni ganadores')}` : ''}
   ${has('bitacora') ? item('bitacora', 'cam', 'Bitácora', 'Fotos, anécdotas y descubrimientos') : ''}
   ${pays() && has('presupuesto') ? item('presupuesto', 'lock', 'Presupuesto', 'Privado') : ''}${admin() ? item('admin', 'grid', 'Administración', 'Personas, funciones y conciliación') : ''}
-  <button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="credit" id="ver"></p></div>`;
+  <button class="btn ghost wide" data-act="logout">Cerrar sesión</button>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}</p>` : ''}<p class="credit" id="ver"></p></div>`;
 }
 export const guide = kind => S.guides.filter(g => g.kind === kind);
 export function countries() { return html`${head('PAÍSES')}<div class="pad">${guide('pais').map(g => html`<details><summary>${g.title}</summary><dl>${Object.entries(g.body).filter(([k]) => !['cc', 'tz'].includes(k)).map(([k, v]) => fact(k, v))}${g.body.tz ? fact('Diferencia con Argentina', (h => h === 0 ? 'Misma hora' : `${h > 0 ? '+' : ''}${h} h durante el viaje`)(tzdiff(g.body.tz))) : ''}</dl><p class="credit">${g.checked_on ? `Revisado el ${D.dayMonth(g.checked_on)} ${g.checked_on.slice(0, 4)}. ` : ''}${/^https:/.test(g.source || '') ? html`<a href="${g.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</p></details>`)}</div>`; }
