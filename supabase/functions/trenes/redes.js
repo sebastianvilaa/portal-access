@@ -40,19 +40,20 @@ const ch = {
   },
 };
 
-const plain = s => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), hhmm = v => /^\d{6}$/.test(v ?? '') ? `${v.slice(0, 2)}:${v.slice(2, 4)}` : null;
+// SNCF publica los trenes de la próxima hora en el punto de acceso nacional de Francia (SIRI Lite), sin clave ni cuenta.
+const plain = s => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), bare = s => (s ?? '').replace(/^0+/, '');
 const fr = {
-  source: 'SNCF', name: 'Francia',
-  pedir: (t, key) => { const z = d => d.toISOString().replace(/[-:]|\.\d+/g, ''), a = new Date(t.at); return { url: `https://api.sncf.com/v1/coverage/sncf/vehicle_journeys?headsign=${encodeURIComponent(t.numero)}&since=${z(new Date(a - 6 * 36e5))}&until=${z(new Date(+a + 12 * 36e5))}&count=20&disable_geojson=true`, headers: { Authorization: 'Basic ' + btoa(key + ':') } }; },
+  source: 'SNCF, transport.data.gouv.fr', name: 'Francia', libre: true,
+  pedir: () => ({ url: 'https://proxy.transport.data.gouv.fr/resource/sncf-siri-lite-estimated-timetable', headers: { Accept: 'application/xml' } }),
   leer(body, t) {
-    const b = JSON.parse(body), at = (l, n) => (l || []).find(s => plain(s.stop_point?.name).includes(plain(n)));
-    for (const v of b.vehicle_journeys || []) {
-      const a = at(v.stop_times, t.desde), z = at(v.stop_times, t.hasta); if (!a || !z || hhmm(a.departure_time) !== t.starts) continue;
-      const mine = (b.disruptions || []).filter(d => (v.disruptions || []).some(r => r.id === d.id) && (d.application_periods || []).some(p => (p.begin || '').slice(0, 8) <= t.day.replaceAll('-', '') && (p.end || '9').slice(0, 8) >= t.day.replaceAll('-', '')));
-      const hits = mine.flatMap(d => d.impacted_objects || []).filter(o => !o.pt_object?.trip || !v.trip || o.pt_object.trip.id === v.trip.id).flatMap(o => o.impacted_stops || []), ia = at(hits, t.desde), iz = at(hits, t.hasta);
-      const off = mine.some(d => d.severity?.effect === 'NO_SERVICE') || ia?.departure_status === 'deleted' || iz?.arrival_status === 'deleted', set = `${t.day}T${t.starts}`, end = hhmm(z.arrival_time) && later(t.day, t.starts, hhmm(z.arrival_time));
-      const dep = hhmm(ia?.amended_departure_time), arr = hhmm(iz?.amended_arrival_time);
-      return { status: off ? 'cancelled' : 'scheduled', unknown: false, dep: side(set, off ? null : dep ? later(t.day, t.starts, dep) : set), arr: side(end, off || !end ? null : arr ? later(end.slice(0, 10), end.slice(11), arr) : end) };
+    if (!body.includes('EstimatedTimetableDelivery')) throw new Error('formato');
+    const set = `${t.day}T${t.starts}`, at = (c, k) => local(words(one(c, k)), t.tz), quay = (c, k) => { const q = words(one(c, k)); return q === '0' ? null : q; };
+    for (const v of body.split('<EstimatedVehicleJourney>').slice(1)) {
+      if (!all(v, 'TrainNumberRef').some(n => bare(words(n)) === bare(t.numero))) continue;
+      const calls = [...v.matchAll(/<(RecordedCall|EstimatedCall)>([\s\S]*?)<\/\1>/g)].map(m => m[2]), stop = n => calls.findIndex(c => plain(words(one(c, 'StopPointName'))).startsWith(plain(n))), a = stop(t.desde), z = stop(t.hasta);
+      if (a < 0 || z <= a || at(calls[a], 'AimedDepartureTime') !== set) continue;
+      const from = calls[a], to = calls[z], cut = c => words(one(c, 'Cancellation')) === 'true', off = cut(v.split(/<(?:Recorded|Estimated)Calls>/)[0]) || cut(from) || cut(to), end = at(to, 'AimedArrivalTime');
+      return { status: off ? 'cancelled' : 'scheduled', unknown: false, dep: side(set, off ? null : at(from, 'ExpectedDepartureTime') || set, quay(from, 'DeparturePlatformName')), arr: side(end, off ? null : at(to, 'ExpectedArrivalTime') || end, quay(to, 'ArrivalPlatformName')) };
     }
     return null;
   },
