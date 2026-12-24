@@ -1,6 +1,7 @@
 import { html, $, icon, toast, uuid, shrink } from './ui.js';
 import { S, fileUrl, change, sync } from './store.js';
 import { files } from './api.js';
+import { keepSlide } from './fit.js';
 // Fotos de una ficha a pantalla completa. Los gestos de deslizar y ampliar son los del teléfono.
 const row = (t, id) => S[t].find(r => r.id === id);
 const list = r => (r.details?.fotos || []).filter(p => p?.path);
@@ -19,7 +20,7 @@ export function open(t, id, n, admin, redraw) {
   const go = i => { box.scrollTo({ left: i * box.clientWidth, behavior: 'instant' }); mark(); }, close = () => { removeEventListener('hashchange', close); d.close(); d.remove(); from?.focus?.(); };
   box.addEventListener('scroll', mark, { passive: true }); $('.round', d).onclick = close; d.addEventListener('cancel', e => { e.preventDefault(); close(); }); addEventListener('hashchange', close);
   d.addEventListener('keydown', e => { const s = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (s) { e.preventDefault(); go(Math.max(0, Math.min(pics.length - 1, at() + s))); } });
-  go(n);
+  go(n); keepSlide(box);
   d.querySelectorAll('[data-do]').forEach(b => { b.onclick = async () => {
     const r2 = row(t, id), l2 = list(r2), p = pics[at()], rest = l2.filter(x => x.path !== p.path); close();
     try { await save(t, r2, b.dataset.do === 'first' ? [p, ...rest] : rest); toast(b.dataset.do === 'first' ? 'Portada cambiada.' : 'Foto quitada de la ficha.', b.dataset.do === 'off' ? { label: 'Deshacer', ms: 6000, run: async () => { await save(t, row(t, id), l2); redraw(); } } : undefined); } catch (e) { toast(e.message); } redraw();

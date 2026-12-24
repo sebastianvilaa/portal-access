@@ -5,10 +5,11 @@ import { S, me, settings, change, kv } from './store.js';
 import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed, takenOn } from './ui.js';
 import * as V from './views.js';
 import * as portada from './portada.js';
+import * as fit from './fit.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
-const main = $('#main'), gate = $('#gate');
+const main = $('#main'), gate = $('#gate'); fit.start();
 let rates = null, offline = { total: 0, have: 0 }, redraw = 0;
 
 // ---------- Navegación ----------
@@ -35,7 +36,7 @@ async function render(keep = false) {
     const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
     if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
     main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
-    window.scrollTo(0, y);
+    window.scrollTo(0, y); fit.refit(); if (!keep) fit.forget();
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
@@ -100,6 +101,7 @@ function hydrate() {
 function slidesOf(g) {
   const dots = [...main.querySelectorAll('.dots i')], cap = $('.cap', main); if (!dots.length) return;
   g.querySelectorAll('img[data-src]').forEach(i => { seen.unobserve(i); show(i); });
+  fit.keepSlide(g);
   g.addEventListener('scroll', () => { const n = Math.min(dots.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth))); if (dots[n].classList.contains('on')) return; dots.forEach((d, i) => d.classList.toggle('on', i === n)); cap.textContent = dots[n].dataset.t; const nth = $('.nth', main); if (nth) nth.textContent = `${n + 1} / ${dots.length}`; }, { passive: true });
 }
 /** Las curiosidades pasan solas cada 13 segundos, mientras se ven y nadie las toca. */
@@ -107,13 +109,14 @@ let carousel = 0;
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches || sessionStorage.getItem('dato-pausa');
 function factsOf(r) {
   const n = r.children.length, at = () => Math.round(r.scrollLeft / r.clientWidth), go = (i, behavior) => r.scrollTo({ left: i * r.clientWidth, behavior }); let hold = false, seenNow = false, touched = 0;
-  go(+(sessionStorage.getItem('dato') || 0) % n, 'instant'); showPause();
+  go(+(sessionStorage.getItem('dato') || 0) % n, 'instant'); fit.keepSlide(r); showPause();
   r.addEventListener('scroll', () => { const i = at(); sessionStorage.setItem('dato', i); const l = $('#fact-n'); if (l) l.textContent = `${i + 1} de ${n}`; }, { passive: true });
   for (const t of ['pointerdown', 'focusin']) r.addEventListener(t, () => { hold = true; }); for (const t of ['pointerup', 'pointercancel', 'focusout']) r.addEventListener(t, () => { hold = false; touched = Date.now(); });
   new IntersectionObserver(e => { seenNow = e.at(-1).isIntersecting; }, { threshold: 0.6 }).observe(r);
   clearInterval(carousel); carousel = setInterval(() => { if (!r.isConnected) return clearInterval(carousel); if (seenNow && !hold && !document.hidden && !calm() && Date.now() - touched > 13000) go((at() + 1) % n, 'smooth'); }, 13000);
 }
 function showPause() { const b = $('[data-act=fact-pause]', main); if (!b) return; const off = !!calm(); b.innerHTML = String(icon(off ? 'play' : 'pause')); b.setAttribute('aria-label', off ? 'Pasar solas' : 'Pausar'); b.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches; }
+fit.onFit(() => main.querySelectorAll('.cover .pic.in,.hero.front .pic.in').forEach(i => portada.tone(i, i.closest('.cover,.hero'), true)));
 let ticking = false;
 addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
 addEventListener('hashchange', () => { if (location.hash.startsWith('#/s/')) return location.reload(); closeSheet(); render(); });

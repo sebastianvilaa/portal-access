@@ -1,5 +1,5 @@
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import { createRequire } from 'node:module';
-import { start, server, blobs, keys, pool } from './support/server.js'; import { ids } from './support/pg.js';
+import { start, server, blobs, keys, pool } from './support/server.js'; import { ids } from './support/pg.js'; import { zoomText, problems } from './support/ajuste.js';
 const { chromium } = createRequire(import.meta.url)('playwright'); const U = 'http://localhost:4173/'; let b; const shots = 'capturas'; fs.mkdirSync(shots, { recursive: true });
 before(async () => { await start(); b = await chromium.launch(); const p = await b.newPage(); await p.setContent('<h1>PASAJE DE PRUEBA</h1><div style="width:200px;height:200px;background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 10px)"></div>'); blobs.set('docs/a.pdf', { type: 'application/pdf', data: await p.pdf() }); blobs.set('docs/d.pdf', blobs.get('docs/a.pdf')); await p.close(); for (const [n, t] of [['media/family/casa-1.jpg', 'Living'], ['media/family/casa-2.jpg', 'Cocina'], ['media/solo/refugio.jpg', 'Refugio'], ['media/family/tour-1.jpg', 'Plaza']]) blobs.set(n, { type: 'image/jpeg', data: await foto(t) }); });
 after(async () => { await b.close(); server.closeAllConnections(); server.close(); await pool.end(); });
@@ -68,9 +68,50 @@ test('votos y misiones alimentan la bitácora sin duplicar', async () => {
 test('contenido anterior sigue visible si la base no está migrada', async () => {
   const c = await b.newContext({ serviceWorkers: 'block' }), p = await c.newPage(); await p.route('**/api/rest/v1/members*', r => r.fulfill({ status: 404, json: { code: 'PGRST205' } })); await p.route('**/api/rest/v1/portal_content*', r => r.fulfill({ json: [{ id: '00', title: 'Resumen', body: [] }, { id: '01', title: 'Uno', body: [{ title: 'Día', detail: 'Detalle' }] }] })); await p.goto(U); await p.fill('#email', 'admin@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.click('.stop'); await p.waitForSelector('.tl'); assert.match(await text(p), /Detalle/); await c.close();
 });
-test('texto al doble y pantalla angosta sin desborde', async () => {
-  const p = await open('admin', '2040-03-03T08:00:00Z', { viewport: { width: 320, height: 640 } }); await p.waitForSelector('.tl'); await p.addStyleTag({ content: 'html{font-size:200%}' });
-  for (const h of ['#/inicio', '#/viaje', '#/evento/20000000-0000-4000-8000-000000000001', '#/docs', '#/mas/presupuesto', '#/mas/admin']) { await go(p, h); assert.deepEqual(await p.evaluate(() => document.documentElement.scrollWidth > 320 ? [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > 321 && !e.closest('.rail,.pills')).map(e => e.tagName + '.' + e.className).slice(0, 6) : []), [], h); } await p.context().close();
+// ---------- Pantallas, letra ampliada y giro ----------
+const E = n => `#/evento/20000000-0000-4000-8000-00000000000${n}`, SCREENS = ['#/inicio', '#/viaje', '#/pendientes', '#/ciudad/uno', E(1), E(2), E(3), '#/alojamiento/10000000-0000-4000-8000-000000000001', '#/explorar', '#/lugar/50000000-0000-4000-8000-000000000001', '#/docs', '#/doc/30000000-0000-4000-8000-000000000001', '#/bienvenida', '#/mas', ...['paises', 'frases', 'ayuda', 'cambio', 'misiones', 'pintas', 'bitacora', 'presupuesto', 'avisos', 'offline', 'cuenta', 'preferencias', 'admin'].map(x => '#/mas/' + x)];
+/** [ancho, alto, letra en rem, letra multiplicada] */
+const SIZES = [[320, 640], [360, 780], [375, 667], [390, 844], [430, 932], [280, 600], [180, 390], [360, 780, 1.25], [320, 640, 1.5], [430, 932, 1.5], [360, 780, 2], [300, 640, 1, 1.3], [390, 844, 1, 1.5], [360, 780, 1, 2], [844, 390], [667, 375], [568, 320], [844, 390, 1.5], [740, 360, 1, 2], [422, 195]];
+const size = async (p, [w, h, rem = 1, zoom = 1]) => { await p.setViewportSize({ width: w, height: h }); await p.evaluate(r => { document.documentElement.style.fontSize = r === 1 ? '' : r * 100 + '%'; }, rem); await p.evaluate(zoomText, zoom); await p.evaluate(() => { dispatchEvent(new Event('resize')); return new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))); }); await p.clock.runFor(900); };
+const longNames = () => pool.query(`update cities set name = 'Ciudad Larguísima' where id = 'dos'; update events set title = 'Visita guiada por el centro histórico y el castillo' where kind = 'tour'; update events set title = 'Vuelo internacional con conexión larga' where kind = 'vuelo'`);
+const shortNames = () => pool.query(`update cities set name = 'Ciudad Dos' where id = 'dos'; update events set title = 'Paseo guiado' where kind = 'tour'; update events set title = 'Vuelo de prueba' where kind = 'vuelo'; update events set version = 1`);
+for (const [name, when, screens] of [['antes del viaje', '2039-10-10T15:00:00Z', SCREENS], ['durante el viaje', '2040-03-03T08:00:00Z', ['#/inicio', '#/viaje', '#/mas']]]) test('letra ampliada, zoom y pantallas de 180 a 844 px, ' + name + ': nada se corta, se pisa ni se sale', async () => {
+  await longNames(); try {
+    const p = await open('admin', when, { reducedMotion: 'reduce', deviceScaleFactor: 1 }); await p.waitForSelector('.cover,.hero'); const bad = [];
+    for (const h of screens) { await size(p, [390, 844]); await go(p, h); await p.evaluate(() => document.querySelectorAll('main details').forEach(d => { d.open = true; })); for (const s of SIZES) { await size(p, s); for (const x of await p.evaluate(problems)) bad.push(`${h} ${s}: ${x}`); } }
+    for (const [h, act] of name === 'antes del viaje' ? [['#/mas/admin', 'new-event'], ['#/mas/presupuesto', 'new-expense'], [E(2), 'edit-event']] : []) { await size(p, [390, 844]); await go(p, h); await p.locator(`[data-act="${act}"]`).first().click(); await p.waitForSelector('dialog[open]'); for (const s of SIZES) { await size(p, s); for (const x of await p.evaluate(problems)) bad.push(`${act} ${s}: ${x}`); } await p.keyboard.press('Escape'); await p.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); }
+    assert.deepEqual(bad, []); assert.deepEqual(p.errs, []); await p.context().close();
+  } finally { await shortNames(); }
+});
+test('configuración normal: ninguna adaptación activa; ampliada: reacomoda sin bloquear el zoom', async () => {
+  const p = await open('admin'); await p.waitForSelector('.cover'); const mode = () => p.evaluate(() => document.documentElement.className);
+  for (const w of [320, 360, 375, 390, 430]) { await size(p, [w, w * 2]); assert.equal(await mode(), '', String(w)); }
+  await size(p, [390, 844, 1.5]); assert.equal(await mode(), 'angosto estrecho'); await size(p, [390, 844, 1, 1.5]); assert.equal(await mode(), 'angosto estrecho'); await size(p, [844, 390]); assert.equal(await mode(), 'echado dos'); await size(p, [390, 844]); assert.equal(await mode(), '');
+  assert.doesNotMatch(await p.getAttribute('meta[name=viewport]', 'content'), /user-scalable|maximum-scale/); assert.equal(await p.getAttribute('meta[name=text-scale]', 'content'), 'scale');
+  assert.equal(JSON.parse(fs.readFileSync('manifest.webmanifest')).orientation, 'any'); await p.context().close();
+});
+test('iPhone: sigue el tamaño de texto del teléfono', async () => {
+  const p = await open(); await p.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { value: true }); const real = getComputedStyle; window.phone = 17; window.getComputedStyle = (e, x) => e.tagName === 'I' && e.style.visibility === 'hidden' ? { fontSize: window.phone + 'px' } : real(e, x); });
+  await p.reload(); await p.waitForSelector('#gate:not([hidden])'); const px = () => p.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)), set = async n => { await p.evaluate(v => { window.phone = v; dispatchEvent(new Event('resize')); }, n); await p.waitForTimeout(80); return px(); };
+  assert.equal(await px(), 16); assert.ok(Math.abs(await set(23) - 21.6) < 0.1); assert.equal(await set(53), 32); assert.equal(await set(14), 16); await p.context().close();
+});
+test('girar el teléfono: misma sección, posición, foto y datos escritos', async () => {
+  const p = await open('admin', '2040-01-01T15:00:00Z', { reducedMotion: 'reduce', viewport: { width: 390, height: 844 } }); await p.waitForSelector('.cover'); await p.evaluate(() => { window.sameApp = true; });
+  const flat = [844, 390], up = [390, 844], seen = () => p.evaluate(() => { const m = document.querySelector('main'), r = m.getBoundingClientRect(); return [...document.querySelectorAll('main .pad *')].filter(e => !e.children.length && e.textContent.trim() && e.getBoundingClientRect().top > 0 && e.getBoundingClientRect().bottom < innerHeight).map(e => e.textContent.trim()); });
+  for (const [rem, zoom] of [[1, 1], [1.5, 1], [1, 1.5]]) {
+    await size(p, [...up, rem, zoom]); await go(p, E(2)); await p.mouse.move(200, 400); await p.mouse.wheel(0, 500); await p.waitForTimeout(350); await p.clock.runFor(800);
+    const y = await p.evaluate(() => scrollY), before = await seen(); assert.ok(y > 300);
+    for (let i = 0; i < 3; i++) { await size(p, [...flat, rem, zoom]); const now = await seen(); assert.ok(before.some(t => now.includes(t)), 'sigue a la vista lo que se leía'); await size(p, [...up, rem, zoom]); assert.equal(await p.evaluate(() => scrollY), y); }
+  }
+  await size(p, up); await go(p, '#/alojamiento/10000000-0000-4000-8000-000000000001'); const at = s => p.evaluate(q => { const r = document.querySelector(q); return r.scrollLeft / r.clientWidth; }, s);
+  await p.evaluate(() => { const r = document.querySelector('.slides'); r.scrollTo({ left: r.clientWidth, behavior: 'instant' }); }); await p.waitForTimeout(150); for (const s of [flat, up, flat, up]) { await size(p, s); await p.waitForTimeout(60); assert.equal(await at('.slides'), 1); }
+  await p.locator('.slides button').nth(1).click(); await p.waitForSelector('#viewer'); for (const s of [flat, up, flat]) { await size(p, s); await p.waitForTimeout(60); assert.equal(await at('.view-row'), 1); } const im = await p.locator('#viewer img').nth(1).boundingBox(); assert.ok(im.y >= 0 && im.y + im.height <= 390); await p.keyboard.press('Escape'); await size(p, up);
+  await go(p, '#/viaje'); await p.click('[data-act="new-event"]'); await p.fill('dialog [name=title]', 'Escrito antes de girar'); await p.fill('dialog [name=day]', '2040-03-04'); for (const s of [flat, up, [...flat, 1.5], up]) await size(p, s); assert.equal(await p.inputValue('dialog [name=title]'), 'Escrito antes de girar'); assert.equal(await p.inputValue('dialog [name=day]'), '2040-03-04'); await p.keyboard.press('Escape');
+  await go(p, '#/doc/30000000-0000-4000-8000-000000000001'); await p.waitForSelector('#pdf canvas'); const pdf = () => p.evaluate(() => { const c = document.querySelector('#pdf canvas'), r = c.getBoundingClientRect(); return { css: r.width, px: c.width, main: document.querySelector('main').clientWidth }; });
+  await size(p, flat); await p.waitForTimeout(500); let c = await pdf(); assert.equal(c.css, c.main); assert.ok(c.px >= c.css * 1.8, 'el PDF se redibuja nítido'); await size(p, up); c = await pdf(); assert.equal(c.css, 390);
+  await go(p, '#/explorar'); await p.waitForSelector('#map canvas'); const map = () => p.evaluate(() => { const a = document.querySelector('#map').getBoundingClientRect(), b = document.querySelector('#map canvas').getBoundingClientRect(); return [Math.abs(a.width - b.width) < 2, Math.abs(a.height - b.height) < 2]; });
+  for (const s of [flat, up]) { await size(p, s); await p.waitForTimeout(150); assert.deepEqual(await map(), [true, true]); } await p.evaluate(() => document.querySelector('#map').resize(true)); for (const s of [flat, up]) { await size(p, s); await p.waitForTimeout(150); assert.deepEqual(await map(), [true, true]); }
+  assert.equal(await p.evaluate(() => window.sameApp), true); assert.deepEqual(p.errs, []); await p.context().close();
 });
 test('conversor en dos líneas y contador de descarga', async () => {
   const p = await open('admin'); await p.waitForSelector('#tabs:not([hidden])');
