@@ -141,7 +141,7 @@ function live(e) {
   if (e.status !== 'confirmado' || !(train ? red : e.kind === 'vuelo')) return link && html`<div class="row">${link}</div>`;
   if (!f) return on || link ? html`<section class="live"><small>${title}</small><p class="dim">${on ? `Aparece acá desde ${{ uk: '2 horas', fr: '1 hora' }[red] || '24 horas'} antes de salir.` : `Consultalo en el sitio oficial el día del ${train ? 'viaje' : 'vuelo'}.`}</p>${link}</section>` : '';
   const x = L.flightView(f, new Date(), train), side = (t, p) => html`<div><small>${t}</small><strong>${p.time || '—'}</strong><small>${p.was ? html`<s>${p.was}</s> ` : ''}${p.real ? 'real' : p.was ? 'estimada' : ''}</small></div>`;
-  return html`<section class="live ${x.tone}"><small>${title}</small><b class="st">${x.label}</b><div class="clock">${side('SALIDA', x.dep)}${x.arr.time ? html`<i></i>${side('LLEGADA', x.arr)}` : ''}</div>
+  return html`<section class="live ${x.tone}"><small>${title}</small><b class="st">${x.label}</b><div class="clock">${side('SALIDA', x.dep)}${x.arr.time ? html`<i></i>${side('LLEGADA', x.arr)}` : ''}</div>${x.why ? html`<p>${x.why.es ? html`Motivo: ${x.why.es}. ` : 'Motivo informado: '}<span class="dim" lang="en">«${x.why.en}»</span></p>` : ''}
   <dl>${fact('Andén', x.dep.platform)}${fact('Andén de llegada', x.arr.platform)}${fact('Terminal', x.dep.terminal)}${fact('Puerta', x.dep.gate)}${fact('Terminal de llegada', x.arr.terminal)}${fact('Puerta de llegada', x.arr.gate)}${fact('Cinta de equipaje', x.arr.belt)}</dl>
   <p class="dim">${f.source} · consultado el ${D.stamp(f.checked_at)}.${x.old ? ' Puede estar desactualizado.' : ''} Confirmalo en las pantallas ${train ? 'de la estación' : 'del aeropuerto'}.</p>${link}</section>`;
 }
