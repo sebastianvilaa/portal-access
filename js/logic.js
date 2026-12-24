@@ -50,6 +50,9 @@ export const money = role => role === 'admin' || role === 'budget';
 export const COPY = 'Copia sin importes';
 export const withoutCopies = docs => docs.filter(d => d.source !== COPY || !docs.some(o => o.has_prices && o.event_id === d.event_id && o.passenger === d.passenger));
 
+/** Primero lo que vence antes; lo que no tiene fecha límite va por el día de la visita. */
+export const sortTasks = l => { const k = t => `${t.due_on || '9999'} ${t.kind === 'opcional' ? 1 : 0} ${t.day || '9999'} ${t.title}`; return [...l].sort((a, b) => k(a).localeCompare(k(b))); };
+
 // ---------- Documentos ----------
 export const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 /** Documentos que sirven para un evento. Un mismo billete puede cubrir varios vuelos: details.pasaje_de apunta al primero. */
