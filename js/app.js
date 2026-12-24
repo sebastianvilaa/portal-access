@@ -6,6 +6,7 @@ import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs
 import * as V from './views.js';
 import * as portada from './portada.js';
 import * as fit from './fit.js';
+import * as G from './grupo.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
@@ -27,6 +28,7 @@ async function render(keep = false) {
   else if (a === 'lugar') v = V.placePage(b);
   else if (a === 'docs') v = V.docs(q);
   else if (a === 'doc') v = V.docPage(b);
+  else if (a === 'grupo') { const first = G.load().catch(() => {}); if (!keep) await Promise.race([first, new Promise(r => setTimeout(r, 1500))]); v = G.view(V.groupHead(), V.face); }
   else if (a === 'mas') v = await moreView(b, q);
   else if (a === 'bienvenida') v = V.welcome(await setup());
   else v = V.home();
@@ -34,15 +36,15 @@ async function render(keep = false) {
   const draw = () => {
     const old = $('#map', main); main.innerHTML = String(v); main.insertAdjacentHTML('beforeend', String(html`<button class="ver" data-act="update">Versión ${VERSION}</button>`)); main.dataset.view = a;
     const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
-    if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
+    if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat || ''; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
     main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
     window.scrollTo(0, y); fit.refit(); if (!keep) fit.forget();
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio' }[a] || a;
+  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
-  hydrate(); if (!keep) main.focus({ preventScroll: true });
+  hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
 async function moreView(b, q) {
   if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
@@ -75,7 +77,7 @@ async function show(img) {
 /** Portada de Inicio: una por sesión. Durante el viaje, la del destino actual. */
 let opening = null;
 const newCover = again => { const n = V.now(); return opening = portada.open(n.name === 'durante' ? n.city || S.cities[0] : null, again).catch(() => {}); };
-const spots = m => m.dataset.lat ? [{ id: m.dataset.city, name: m.dataset.name, lat: +m.dataset.lat, lng: +m.dataset.lng, to: m.dataset.to, solo: true }] : S.places.filter(p => p.city_id === m.dataset.city && p.lat != null);
+const spots = m => m.dataset.grupo ? G.spots() : m.dataset.lat ? [{ id: m.dataset.city, name: m.dataset.name, lat: +m.dataset.lat, lng: +m.dataset.lng, to: m.dataset.to, solo: true }] : S.places.filter(p => p.city_id === m.dataset.city && p.lat != null);
 const viewer = () => import('./photos.js');
 const drawMap = m => import('./map.js').then(x => x.draw(m, spots(m), m.dataset.cat, p => V.gdir(p.solo ? p.to || p.name : `${p.name}, ${p.address || V.city(p.city_id).name}`))).catch(() => { if (!m.map) m.remove(); });
 /** Cambia solo la lista y los lugares marcados: no mueve la pantalla ni reinicia el mapa. */
@@ -370,6 +372,9 @@ const A = {
   'save-doc': async b => { const d = find('documents', b.id), f = await store.file(d.path), name = `${d.title}.${d.path.split('.').pop()}`, F1 = new File([f], name, { type: f.type }); if (navigator.canShare?.({ files: [F1] })) { try { await navigator.share({ files: [F1] }); } catch { /* cancelado */ } return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); },
   install: async () => { if (!prompt) return; prompt.prompt(); await prompt.userChoice; prompt = null; render(true); }, 'welcome-done': () => { prefs.set({ bienvenida: 'lista' }); location.replace('#/inicio'); },
   'doc-kind': b => { const l = $('#doc-list'); l.dataset.tipo = b.v; document.querySelectorAll('[data-act=doc-kind]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === b.v))); searchDocs(); },
+  'my-photo': async () => { const [f] = await pick('image/*'); if (f && await (await import('./perfil.js')).change(f)) { render(true); toast('Tu foto ya está.'); } },
+  'my-photo-off': async () => { if (!await ask('¿Quitar tu foto?', 'Vuelven a aparecer tus iniciales.', 'Quitar')) return; await (await import('./perfil.js')).drop(); render(true); toast('Foto quitada.'); },
+  'meet-share': async () => { await G.share(); render(true); }, 'meet-seek': async () => { await G.seek(); render(true); }, 'meet-stop': async b => { await G.stop(b.v); render(true); },
   'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
   logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
 };
@@ -422,6 +427,11 @@ addEventListener('online', () => refresh()); addEventListener('offline', () => d
 document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.user && gate.hidden && Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) portada.pause(); else if (portada.rested() && auth.user && gate.hidden) newCover(true).then(() => { if (['', 'inicio'].includes(route().p[0] || '') && !$('#sheet').open && !$('#stage')) render(true); }); });
+
+/** Con «¿Dónde están?» a la vista se consulta cada 15 segundos; en el resto de la app, solo al abrirla o volver a ella. */
+const group = async force => { if (!auth.user || gate.hidden === false || S.legacy || document.hidden || document.body.classList.contains('off')) return; const at = route().p[0] || 'inicio'; if (!['inicio', 'grupo'].includes(at)) return; if (await G.load(force).catch(() => false) && (route().p[0] || 'inicio') === at && !$('#sheet').open && !$('#stage')) { if (at === 'grupo') render(true); else V.showBanner(main); } };
+setInterval(() => { if (route().p[0] === 'grupo') group(); }, 15500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) group(true); });
 
 // ---------- Versiones ----------
 // iOS retoma la app sin recargarla, así que se busca una versión nueva cada vez que vuelve a la pantalla.

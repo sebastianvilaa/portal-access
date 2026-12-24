@@ -27,6 +27,7 @@ export const server = http.createServer(async (q, r) => {
         const name = decodeURIComponent(p.replace(/^\/storage\/v1\/object\/(authenticated\/)?trip\//, ''));
         if (q.method === 'GET') { const x = await as(uid, 'select 1 from storage.objects where name=$1', [name]); if (!x.rowCount || !blobs.has(name)) return send(400, { error: 'not_found', message: 'Object not found' }); const b = blobs.get(name); r.writeHead(200, { 'content-type': b.type }); return r.end(b.data); }
         if (q.method === 'POST') { await as(uid, `insert into storage.objects(bucket_id,name) values('trip',$1)`, [name], { keep: true }); blobs.set(name, { type: q.headers['content-type'], data: body }); return send(200, {}); }
+        if (q.method === 'DELETE') { const x = await as(uid, 'delete from storage.objects where name=$1', [name], { keep: true }); if (x.rowCount) blobs.delete(name); return send(x.rowCount ? 200 : 400, {}); }
       }
       if (p.startsWith('/rest/v1/rpc/')) { const f = id(p.split('/').pop()), b = j(), k = Object.keys(b); const x = await as(uid, `select ${f}(${k.map((n, i) => `${id(n)}=>$${i + 1}`)}) v`, Object.values(b).map(v => v && typeof v === 'object' ? JSON.stringify(v) : v), { keep: true }); return send(200, x.rows[0].v); }
       const t = id(p.split('/').pop()), args = [], cond = [];
