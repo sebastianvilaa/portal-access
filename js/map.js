@@ -53,7 +53,7 @@ export async function draw(el, places, cat, directions) {
   m.on('moveend', tidy);
   const open = p => {
     pop?.remove(); const b = node('div', 'pin-card'), a = node('a', '', 'Ver detalles'), h = node('a', '', 'Cómo llegar'); a.href = '#/lugar/' + p.id; h.href = directions(p); h.target = '_blank'; h.rel = 'noopener';
-    b.append(node('small', '', p.category), node('b', '', p.name), a, h); pop = new g.Popup({ offset: 34, closeButton: false, maxWidth: '260px' }).setLngLat([p.lng, p.lat]).setDOMContent(b).addTo(m);
+    b.append(...(p.solo ? [] : [node('small', '', p.category)]), node('b', '', p.name), ...(p.solo ? [] : [a]), h); pop = new g.Popup({ offset: 34, closeButton: false, maxWidth: '260px' }).setLngLat([p.lng, p.lat]).setDOMContent(b).addTo(m);
   };
   el.show = (list, only) => {
     const next = list.filter(p => !only || p.category === only), same = next.map(p => p.id).join() === shown.map(p => p.id).join(); shown = next; if (same) return;
