@@ -46,12 +46,12 @@ export const rested = () => { const long = left && Date.now() - left > REST; lef
 
 // ---------- Legibilidad ----------
 /** Mide la foto detrás de cada texto y oscurece lo justo para que siempre se lea. La foto original no cambia. */
-export function tone(img, box) {
+export function tone(img, box, anew) {
   const b = box.getBoundingClientRect(); if (!b.width || !img.naturalWidth) return;
   const w = 64, h = Math.max(1, Math.round(64 * b.height / b.width)), c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); c.width = w; c.height = h;
   const k = Math.max(w / img.naturalWidth, h / img.naturalHeight), [px, py] = getComputedStyle(img).objectPosition.split(' ').map(v => parseFloat(v) / 100);
   x.drawImage(img, (w - img.naturalWidth * k) * px, (h - img.naturalHeight * k) * py, img.naturalWidth * k, img.naturalHeight * k);
   const texts = [...box.querySelectorAll('.brand strong,.brand small,.count p,.count strong,.count em,.start,.when,.wx')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [(r.left - b.left) / b.width, (r.top - b.top) / b.height, (r.right - b.left) / b.width, (r.bottom - b.top) / b.height]);
   const dim = legible(x.getImageData(0, 0, w, h).data, w, h, texts, box.classList.contains('cover') ? 'cover' : 'hero');
-  if (dim > (parseFloat(box.style.getPropertyValue('--dim')) || 0)) box.style.setProperty('--dim', dim.toFixed(3));
+  if (anew || dim > (parseFloat(box.style.getPropertyValue('--dim')) || 0)) box.style.setProperty('--dim', dim.toFixed(3));
 }

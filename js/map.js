@@ -50,7 +50,7 @@ export async function draw(el, places, cat, directions) {
     const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     r.forEach(x => { const free = !used.some(u => hit(u, x.n)) && !r.some(o => o !== x && hit(o.i, x.n)); x.e.classList.toggle('mute', !free); if (free) used.push(x.n); });
   };
-  m.on('moveend', tidy);
+  m.on('moveend', tidy); m.on('resize', () => { if (big) tidy(); else fit(); });
   const open = p => {
     pop?.remove(); const b = node('div', 'pin-card'), a = node('a', '', 'Ver detalles'), h = node('a', '', 'Cómo llegar'); a.href = '#/lugar/' + p.id; h.href = directions(p); h.target = '_blank'; h.rel = 'noopener';
     b.append(...(p.solo ? [] : [node('small', '', p.category)]), node('b', '', p.name), ...(p.solo ? [] : [a]), h); pop = new g.Popup({ offset: 34, closeButton: false, maxWidth: '260px' }).setLngLat([p.lng, p.lat]).setDOMContent(b).addTo(m);
