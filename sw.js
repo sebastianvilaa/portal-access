@@ -1,5 +1,5 @@
 // Guarda solo los archivos públicos de la app. Los datos privados, los documentos y la sesión nunca pasan por acá.
-const CACHE = 'portal-1.13.0';
+const CACHE = 'portal-1.14.0';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/api.js', 'js/config.js', 'js/dates.js', 'js/logic.js', 'js/map.js', 'js/pdf.js', 'js/photos.js', 'js/portada.js', 'js/stage.js', 'js/store.js', 'js/ui.js', 'js/views.js',
   'fonts/anton.woff2', 'fonts/barlow-400.woff2', 'fonts/barlow-500.woff2', 'fonts/barlow-600.woff2', 'fonts/barlow-condensed-600.woff2', 'vendor/pdfjs/pdf.js', 'vendor/pdfjs/worker.js', 'vendor/maplibre/maplibre.js', 'vendor/maplibre/worker.js', 'vendor/maplibre/maplibre.css', 'icons/icon-192.png', 'icons/apple-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))));

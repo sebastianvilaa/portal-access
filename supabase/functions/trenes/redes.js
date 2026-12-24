@@ -9,17 +9,33 @@ const gap = (a, b) => { const d = mins(b.slice(-5)) - mins(a.slice(-5)); return 
 const later = (day, from, to) => { const next = gap(from, to) > 0 && mins(to) < mins(from), d = new Date(day + 'T00:00Z'); if (next) d.setUTCDate(d.getUTCDate() + 1); return `${d.toISOString().slice(0, 10)}T${to}`; };
 const side = (scheduled, estimated, platform = null, actual = null) => ({ scheduled, estimated, actual, delay: scheduled && (actual || estimated) ? gap(scheduled, actual || estimated) : null, platform: text(platform) });
 const HM = /^\d\d:\d\d$/;
+/** La base manda en at la hora que interesa: la de salida o, ya en viaje, la de llegada. */
+const arriving = t => local(t.at, t.tz) !== `${t.day}T${t.starts}`;
 
+// Tablero de llegadas y salidas de National Rail (Darwin), por Rail Data Marketplace. Cubre desde dos horas antes hasta dos después de ahora.
+// Cerca de la salida se mira la estación de origen; cerca de la llegada (at es la hora de llegada), la de destino.
+const UK = 'https://api1.raildata.org.uk/1010-live-arrival-and-departure-boards-arr-and-dep1_1/LDBWS/api/20220120';
+const why = v => { const s = typeof v === 'string' ? v : v?.value; return s ? s.replace(/\s+/g, ' ').trim().slice(0, 200) : null; };
 const uk = {
-  source: 'National Rail', name: 'Reino Unido',
-  // Darwin solo muestra las dos horas siguientes, contadas desde ahora.
-  pedir: (t, key, at, base) => ({ url: `${base || 'https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120'}/GetDepBoardWithDetails/${encodeURIComponent(t.desde)}?numRows=10&filterCrs=${encodeURIComponent(t.hasta)}&filterType=to&timeOffset=${Math.max(-119, Math.min(119, Math.round((new Date(t.at) - at) / 6e4) - 20))}&timeWindow=60`, headers: { 'x-apikey': key } }),
+  source: 'National Rail Enquiries', name: 'Reino Unido',
+  pedir(t, key, at, base) {
+    const end = arriving(t), from = Math.round((new Date(t.at) - at) / 6e4) - (end ? 60 : 20), [here, there] = end ? [t.hasta, t.desde] : [t.desde, t.hasta];
+    return { url: `${base || UK}/GetArrDepBoardWithDetails/${encodeURIComponent(here)}?numRows=10&filterCrs=${encodeURIComponent(there)}&filterType=${end ? 'from' : 'to'}&timeOffset=${Math.max(-119, Math.min(119, from))}&timeWindow=120`, headers: { 'x-apikey': key } };
+  },
   leer(body, t) {
-    const b = JSON.parse(body), s = (b.trainServices || []).find(x => x.std === t.starts); if (!s || local(b.generatedAt, t.tz)?.slice(0, 10) !== t.day) return null;
-    const when = v => v === 'On time' ? null : HM.test(v ?? '') ? v : undefined, set = `${t.day}T${t.starts}`, etd = when(s.etd);
-    const stop = (s.subsequentCallingPoints || []).flatMap(l => l.callingPoint || []).find(c => c.crs === t.hasta), st = HM.test(stop?.st ?? '') ? later(t.day, t.starts, stop.st) : null, et = when(stop?.et);
-    const off = s.isCancelled === true || s.etd === 'Cancelled';
-    return { status: off ? 'cancelled' : 'scheduled', unknown: !off && s.etd === 'Delayed', dep: side(set, off || s.etd === 'Delayed' ? null : etd ? later(t.day, t.starts, etd) : set, s.platform), arr: side(st, off || !st || stop.et === 'Delayed' || stop.et === 'Cancelled' ? null : et ? later(st.slice(0, 10), stop.st, et) : st) };
+    const b = JSON.parse(body); if (!b.generatedAt) throw new Error('formato');
+    if (!(Math.abs(new Date(b.generatedAt) - new Date(t.at)) < 12 * 36e5)) return null;
+    // Horas: "On time", "10:55", a veces "10:55*", o una palabra (Delayed, Cancelled, No report).
+    const end = arriving(t), set = `${t.day}T${t.starts}`, hm = v => HM.test((v ?? '').slice(0, 5)) ? v.slice(0, 5) : null, time = (v, base) => v === 'On time' ? base : hm(v) && base ? later(base.slice(0, 10), base.slice(-5), hm(v)) : null;
+    const stops = l => (l || []).flatMap(x => x.callingPoint || []), start = s => stops(s.previousCallingPoints).find(c => c.crs === t.desde && c.st === t.starts), finish = s => stops(s.subsequentCallingPoints).find(c => c.crs === t.hasta);
+    // Se reconoce por la hora programada de salida y la parada de destino (el pedido ya filtra por ella: un cancelado puede venir sin paradas); numero (código de empresa o rsid) descarta otra empresa.
+    const l = (b.trainServices || []).filter(s => (end ? start(s) && hm(s.sta) : s.std === t.starts && (finish(s) || !stops(s.subsequentCallingPoints).length)) && (!t.numero || s.operatorCode === t.numero || (s.rsid || '').startsWith(t.numero))); if (l.length !== 1) return null;
+    const s = l[0], origin = end ? start(s) : { et: s.etd, platform: s.platform }, last = end ? { st: s.sta, et: s.eta, platform: s.platform } : finish(s) || {}, st = hm(last.st) && later(t.day, t.starts, hm(last.st)), gone = v => v === 'Cancelled';
+    const off = (!end && s.isCancelled === true) || gone(origin.et) || gone(origin.at) || origin.isCancelled === true, cut = !off && (s.filterLocationCancelled === true && !end || (end && s.isCancelled === true) || gone(last.et) || last.isCancelled === true), no = off || cut;
+    const dep = side(set, no ? null : time(origin.et, set), origin.platform, no ? null : time(origin.at, set)), arr = side(st || null, no || !st ? null : time(last.et, st), last.platform), unknown = !no && (end ? last.et : origin.et) === 'Delayed';
+    // El motivo de una demora ya recuperada no se muestra. En una cancelación parcial viene en la parada.
+    const motivo = no ? why(s.cancelReason) || why(origin.cancelReason) || why(last.cancelReason) : unknown || Math.max(dep.delay, arr.delay) >= 3 ? why(s.delayReason) : null;
+    return { status: no ? 'cancelled' : 'scheduled', ...(cut && { corta: true }), ...(end && { tramo: 'arr' }), unknown, ...(motivo && { motivo }), dep, arr };
   },
 };
 

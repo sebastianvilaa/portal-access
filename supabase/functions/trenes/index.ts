@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
     if (test.probar) { // muestra qué entiende la app de un tren cualquiera. No guarda nada.
       if (!await rpc('rail_probe', { p_secret: secret, p_red: test.probar.red })) return reply({ error: 'Se alcanzó el tope de consultas' });
       const r = await ask(test.probar); if (r.data) await rpc('rail_ready', { p_red: test.probar.red });
-      return reply({ error: r.error, leido: r.data, crudo: r.body?.slice(0, 6000) });
+      return reply({ error: r.error, leido: r.data, crudo: r.body?.slice(0, 30000) });
     }
     const have = Object.keys(REDES).filter((k) => keyOf(k) || (REDES as any)[k].libre), out = [];
     for (const t of (await rpc('rail_claim', { p_secret: secret, p_redes: have })) ?? []) {

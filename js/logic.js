@@ -79,6 +79,10 @@ export function docGroups(docs, events, cities) {
 }
 
 // ---------- Estado de vuelos ----------
+// National Rail da los motivos en inglés y en frases fijas. Se resume la causa, y la frase original queda al lado.
+const CAUSE = [[/strike|industrial action/, 'medida de fuerza'], [/hit by a train|casualty|emergency services|police|ambulance|taken ill/, 'incidente con personas o emergencia'], [/trespass|people on the (line|railway|track)/, 'personas en la vía'], [/animal|cattle|sheep|deer|bird/, 'animales en la vía'], [/train crew|driver|guard|conductor|staff/, 'falta de personal'], [/signal/, 'falla de señalización'], [/points/, 'falla en un cambio de vías'], [/level crossing/, 'problema en un paso a nivel'],
+  [/overhead|electric|power/, 'problema eléctrico'], [/snow|\bice\b|flood|wind|storm|rain|weather|heat|high temperature|fog|leaves|tree|landslip/, 'clima u obstáculos en la vía'], [/engineering work|track|rail\b|bridge/, 'problema u obras en la vía'], [/late[- ]running|another train|in front of|earlier|extra stops|late arrival|congestion/, 'demora de otro tren'], [/fault (on|with) (this|a) train|broken down|train fault|technical|repair/, 'avería del tren']];
+export const reason = t => { if (!t) return null; const s = t.toLowerCase().replace(/^.*?\b(delayed|cancelled)\b/, ''); return { es: CAUSE.find(([r]) => r.test(s))?.[1] || null, en: t }; };
 const FLIGHT = { scheduled: 'Programado', active: 'En vuelo', landed: 'Aterrizó', cancelled: 'Cancelado', diverted: 'Desviado', incident: 'Con novedades' };
 /** Las horas llegan como hora local de cada aeropuerto. "was" es la programada, si cambió. */
 /** Lo que se muestra de un vuelo o de un tren. */
@@ -86,7 +90,7 @@ export function flightView(f, now = new Date(), train = false) {
   const d = f.data, hour = t => t?.slice(11, 16) || null;
   const side = p => { const t = p?.actual || p?.estimated || p?.scheduled; return { time: hour(t), was: p?.scheduled && t !== p.scheduled ? hour(p.scheduled) : null, real: !!p?.actual, terminal: p?.terminal, gate: p?.gate, belt: p?.belt, platform: p?.platform }; };
   const late = d.dep?.delay >= (train ? 3 : 15) && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
-  return { label: d.unknown ? 'Demorado, sin hora' : late ? `Demorado ${d.dep.delay} min` : train && d.status === 'scheduled' ? 'En horario' : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late || d.unknown ? 'late' : '', dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > (train ? 0.5 : 3) * 36e5 };
+  return { label: d.corta ? 'No llega a destino' : d.unknown ? 'Demorado, sin hora' : late ? `Demorado ${d.dep.delay} min` : train && d.status === 'scheduled' ? 'En horario' : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late || d.unknown ? 'late' : '', why: reason(d.motivo), dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > (train ? 0.5 : 3) * 36e5 };
 }
 /** Foto al azar entre las que hace más tiempo que no salen. Nunca repite la anterior y, si puede, cambia de ciudad. */
 export function choose(list, seen = [], rnd = Math.random) {
