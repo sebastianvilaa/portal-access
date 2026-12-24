@@ -241,3 +241,40 @@ test('alojamientos: cancelar y cambiar sin perder ficha, comprobante ni historia
   assert.deepEqual([v.status, v.details.cancelacion.reemplazo, v.details.camas, v.instructions], ['cancelado', r.nuevo, l.details.camas, l.instructions]); assert.deepEqual([n.scope, n.city_id, n.checkin_date, n.checkout_date, n.status, n.details.anterior, n.details.camas], [l.scope, l.city_id, l.checkin_date, l.checkout_date, 'confirmado', L, '2']);
   assert.equal(await q('select count(*)::int v from documents where lodging_id=$1', [L]), 1); assert.equal(await q(`select (before->>'status') || '>' || (after->>'status') v from change_log where row_id=$1 order by id desc limit 1`, [L]), 'confirmado>cancelado'); await assert.rejects(q('select private.cancelar_alojamiento($1,$2,$3) v', [L, l.name, 'x']), /Ya estaba/);
 });
+test('pendientes: salen de las fichas, se cierran solos, conservan historial y no repiten alternativas', async () => {
+  const q = async (t, a = []) => (await pool.query(t, a)).rows[0]?.v, load = async ops => { const r = await q('select private.cargar($1,false) v', [JSON.stringify(ops)]); assert.equal(r.ok, true, r.error); return r; };
+  const T = async w => (await pool.query(`select * from tasks where ${w} order by key`)).rows, E = 'a0000000-0000-4000-8000-000000000001', ev = datos => load([{ tabla: 'events', id: E, datos }]);
+  await ev({ scope: 'family', city_id: 'uno', kind: 'actividad', title: 'Museo Prueba', status: 'planificado', day: '2040-03-04', tz: 'Europe/London', details: { pendientes: ['Comprar entradas', 'Decidir quiénes van', { texto: 'Confirmar el acceso', vence: '2040-02-20' }, 'Fotos autorizadas'] } });
+  const of = () => T(`event_id='${E}'`); let l = await of(); assert.deepEqual(l.map(x => x.kind).sort(), ['compra', 'confirmacion', 'decision']); assert.equal(l.find(x => x.kind === 'confirmacion').due_on, '2040-02-20'); assert.ok(l.every(x => !x.shared && !x.money && x.area === 'excursiones'));
+  // Fecha propia: no la pisa la sincronización, y el recordatorio sale una vez y solo a quien administra.
+  const buy = l.find(x => x.kind === 'compra'); assert.equal((await as(ids.admin, `update tasks set due_on='2040-01-10', remind_at=now() where id=$1 and version=$2`, [buy.id, buy.version], { keep: true })).rowCount, 1);
+  await ev({ description: 'Otra' }); assert.equal((await T(`id='${buy.id}'`))[0].due_on, '2040-01-10');
+  const mine = (await pool.query('select title, endpoint from push_claim()')).rows.filter(x => /Museo Prueba/.test(x.title)); assert.deepEqual(mine.map(x => x.endpoint.split('/').pop()), [ids.admin]); assert.equal((await pool.query('select 1 from push_claim()')).rowCount, 0);
+  // Resuelto a mano no se reabre; lo automático sí, si vuelve a estar pendiente.
+  const dec = l.find(x => x.kind === 'decision'); await as(ids.admin, `update tasks set state='resuelta', resolution='Vamos todos' where id=$1`, [dec.id], { keep: true }); await ev({ description: 'Más' }); assert.deepEqual((({ state, resolved_via, resolution }) => [state, resolved_via, resolution])((await T(`id='${dec.id}'`))[0]), ['resuelta', 'app', 'Vamos todos']);
+  await assert.rejects(pool.query(`select private.confirmar_compra($1,'Otro museo')`, [E]), /no coinciden/);
+  const r = await q(`select private.confirmar_compra($1,'Museo Prueba','{"starts":"10:00"}') v`, [E]); assert.deepEqual(r.cerrados, ['Museo Prueba: comprar entradas']); assert.deepEqual(r.siguen_abiertos, ['Museo Prueba: confirmar el acceso']); assert.equal(await q('select status v from events where id=$1', [E]), 'confirmado');
+  const shut = (await T(`id='${buy.id}'`))[0]; assert.deepEqual([shut.state, shut.resolved_via, shut.resolution], ['resuelta', 'automatico', 'Quedó confirmado en el itinerario.']);
+  await ev({ status: 'pendiente' }); assert.equal((await T(`id='${buy.id}'`))[0].state, 'abierta');
+  await ev({ details: { compra: 'en_destino' } }); assert.equal((await T(`id='${buy.id}'`))[0].on_site, true);
+  await pool.query(`update tasks set remind_at=now() where id=$1`, [buy.id]); assert.equal((await pool.query('select 1 from push_claim()')).rowCount, 0);
+  await ev({ status: 'cancelado' }); assert.ok((await of()).every(x => x.state === 'resuelta'));
+  // Dos reservas para las mismas noches: una decisión, con el plazo más cercano, y un solo pendiente por dato repetido.
+  const L = 'b0000000-0000-4000-8000-000000000001', base = { scope: 'solo', city_id: 'tres', checkin_date: '2040-03-08', checkout_date: '2040-03-10' };
+  await load([{ tabla: 'lodgings', id: L, datos: { ...base, name: 'Albergue B', status: 'alternativa', details: { pendientes: ['Elegir alojamiento antes del 05/03', 'Confirmar camas'] } } }, { tabla: 'lodgings', id: '10000000-0000-4000-8000-000000000002', datos: { details: { pendientes: ['Elegir antes del 07/03', 'Confirmar camas'] } } }]);
+  const pick = await T(`area='alojamientos' and scope='solo' and state='abierta'`); assert.deepEqual(pick.map(x => x.kind).sort(), ['confirmacion', 'decision']); const one = pick.find(x => x.kind === 'decision'); assert.equal(one.title, 'Elegir alojamiento en Ciudad Tres: Albergue B o Hotel Solo'); assert.equal(one.due_on, '2040-03-04');
+  await load([{ tabla: 'lodgings', id: L, datos: { status: 'cancelado' } }]); assert.equal((await T(`id='${one.id}'`))[0].resolution, 'Quedó una sola reserva.');
+  await pool.query(`update expenses set sync_state='conciliado'`); await load([{ tabla: 'expenses', id: '40000000-0000-4000-8000-000000000002', datos: { status: 'pagado' } }]); assert.equal((await T(`area='pagos'`))[0].resolution, 'Figura pagado.');
+  await load([{ tabla: 'lodgings', id: '10000000-0000-4000-8000-000000000002', datos: { details: { pendientes: null } } }, { tabla: 'expenses', id: '40000000-0000-4000-8000-000000000002', datos: { status: 'pendiente' } }]);
+});
+test('pendientes: quién los ve, quién los cambia y las funciones de carga', async () => {
+  const seen = async u => (await as(u, `select title, money, shared, scope from tasks where state='abierta'`)).rows; assert.deepEqual((await seen(ids.family)).map(x => x.title), ['Revisar documentos']); assert.deepEqual((await seen(ids.budget)).map(x => x.title), ['Revisar documentos']); assert.ok((await seen(ids.admin)).some(x => x.money));
+  for (const u of [ids.later, ids.outsider]) assert.equal((await seen(u)).length, 0);
+  assert.equal((await as(ids.family, `update tasks set state='resuelta'`)).rowCount, 0); await denied(as(ids.family, `insert into tasks(area,kind,title) values('pagos','pago','x')`));
+  await denied(as(ids.admin, `update tasks set title='Otro título'`)); await denied(as(ids.admin, `delete from tasks`)); await denied(as(ids.admin, `select private.ver_pendientes()`)); await denied(as(ids.admin, `select private.tareas_sync()`));
+  const f = async (n, ...a) => (await pool.query(`select private.${n}(${a.map((x, i) => '$' + (i + 1)).join()}) v`, a)).rows[0].v;
+  const n = await f('pendiente', { titulo: 'Avisar al banco', grupo: 'documentacion', vence: '2040-02-01' }); assert.equal(n.vence, '2040-02-01'); await f('pendiente', { recordar: '2040-01-30T12:00:00Z', titulo: 'Avisar a los bancos' }, n.id);
+  await assert.rejects(f('pendiente', { titulo: 'Pagar 20 EUR', grupo: 'documentacion', compartido: true }), /importes/); const own = (await pool.query(`select id from tasks where key='preparativo:q1'`)).rows[0].id; await assert.rejects(f('pendiente', { titulo: 'Cambiado' }, own), /sale de una ficha/);
+  await f('resolver_pendiente', n.id, 'Avisado'); await assert.rejects(f('resolver_pendiente', n.id, null), /abierto/); const h = (await pool.query(`select * from private.ver_pendientes(true) where id=$1`, [n.id])).rows[0]; assert.deepEqual([h.estado, h.resuelto_via, h.nota, h.propio], ['resuelta', 'ChatGPT', 'Avisado', true]);
+  await f('reabrir_pendiente', n.id); assert.equal((await pool.query(`select state from tasks where id=$1`, [n.id])).rows[0].state, 'abierta');
+});

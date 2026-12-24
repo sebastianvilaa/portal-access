@@ -20,6 +20,7 @@ async function render(keep = false) {
   else if (a === 'ciudad') v = V.cityPage(b);
   else if (a === 'evento') v = V.eventPage(b);
   else if (a === 'alojamiento') v = V.lodgingPage(b);
+  else if (a === 'pendientes') v = V.tasksPage(q);
   else if (a === 'explorar') v = V.explore(q);
   else if (a === 'lugar') v = V.placePage(b);
   else if (a === 'docs') v = V.docs(q);
@@ -35,9 +36,9 @@ async function render(keep = false) {
     main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
     window.scrollTo(0, y);
   };
-  if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { try { await document.startViewTransition(draw).updateCallbackDone; } catch { draw(); } } else draw();
+  if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs' }[a] || a;
+  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (!keep) main.focus({ preventScroll: true });
 }
@@ -260,6 +261,24 @@ const F = {
   doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['lodging_id', 'Alojamiento', 'select', [['', 'Ninguno'], ...S.lodgings.map(l => [l.id, l.name])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
   receipt() { form('Agregar un comprobante', [['title', 'Qué es', 'text', true], ['photo', 'Foto', 'photo'], ['city_id', 'Ciudad', 'select', cities()]], { city_id: here() }, async o => { const x = await photo(o.photo); if (!x.path) throw Error('Falta la foto.'); done(await change({ op: 'insert', table: 'documents', row: { id: uuid(), title: o.title, city_id: o.city_id, kind: 'recibo', has_prices: true, scope: 'family', path: x.path, mime: 'image/jpeg', created_by: me().user_id }, ...x })); render(true); }); },
   reminder() { form('Recordatorio', [['title', 'Título (sin códigos ni importes)', 'text', true], ['day', 'Fecha', 'date', true], ['time', 'Hora', 'time', true], ['tz', 'Zona horaria', 'select', TZ()], ['who', 'Para', 'select', [['family', 'Toda la familia'], ['money', 'Quien ve el presupuesto'], ['solo', 'Solo yo']]]], { day: today(), tz: D.HOME_TZ }, o => save('reminders', { title: o.title, scope: o.who === 'solo' ? 'solo' : 'family', money: o.who === 'money', fires_at: D.instant(o.day, o.time, o.tz).toISOString() })); },
+  /** Fecha límite y recordatorio. Con `fresh` crea un pendiente propio. */
+  task(t) {
+    const at = t?.remind_at && new Date(t.remind_at), v = { ...t, r_day: at ? D.localDay(D.HOME_TZ, at) : '', r_time: at ? D.localTime(D.HOME_TZ, at) : '' }, own = t ? [] : [['title', 'Qué hay que hacer (sin importes)', 'text', true], ['area', 'Grupo', 'select', Object.entries(V.AREAS).filter(([k]) => k !== 'pagos')], ['kind', 'Tipo', 'select', Object.entries(V.TIPO).filter(([k]) => k !== 'pago')], ['detail', 'Detalle', 'area']];
+    form(t ? t.title : 'Nuevo pendiente', [...own, ['due_on', 'Fecha límite', 'date'], ...(t?.on_site ? [] : [['r_day', 'Avisarme el día', 'date'], ['r_time', 'A las (hora de Argentina)', 'time']])], v, async o => {
+      const remind_at = o.r_day ? D.instant(o.r_day, o.r_time || '10:00', D.HOME_TZ).toISOString() : null; delete o.r_day; delete o.r_time;
+      if (t) await quick({ op: 'update', table: 'tasks', match: { id: t.id }, version: t.version, patch: { due_on: o.due_on, remind_at } });
+      else await quick({ op: 'insert', table: 'tasks', row: { id: uuid(), state: 'abierta', scope: 'family', ...o, remind_at } });
+      toast('Guardado.');
+    }, t ? html`<div class="task-info">${V.taskSheet(t)}</div>` : ''); if (t) { const f = $('#sheet .form'); f.before($('.task-info', f)); }
+  },
+  /** Resolver una compra pregunta si además queda confirmada en el itinerario: en ese caso la base cierra el pendiente. */
+  async taskDone(t) {
+    const e = ['compra', 'opcional'].includes(t.kind) && find('events', t.event_id), state = v => { const x = find('tasks', t.id); return quick({ op: 'update', table: 'tasks', match: { id: x.id }, version: x.version, patch: { state: v } }); };
+    const close = async () => { await state('resuelta'); toast('Resuelto. Queda en el historial.', { label: 'Deshacer', ms: 6000, run: () => state('abierta') }); };
+    if (!e || e.status === 'confirmado') return close();
+    const d = sheet(t.title, html`<p>¿Ya está comprado o reservado? «${e.title}» pasa a confirmado en el itinerario y el pendiente queda en el historial.</p><div class="row"><button class="btn" data-v="1">Sí, confirmar</button><button class="btn ghost" data-v="0">Solo cerrar el pendiente</button></div>`);
+    d.querySelectorAll('[data-v]').forEach(b => { b.onclick = async () => { closeSheet(); if (b.dataset.v === '0') return close(); await quick({ op: 'update', table: 'events', match: { id: e.id }, version: e.version, patch: { status: 'confirmado' } }); toast('Confirmado en el itinerario.'); }; });
+  },
   member(m) { form(m.display_name, [['display_name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar'], ['admin', 'Administrador']]], ['access_from', 'No puede entrar antes del', 'date']], m, async o => { await db.update('members', { user_id: m.user_id }, o); await store.sync(); render(true); }); },
   account() {
     form('Crear una cuenta', [['nombre', 'Nombre', 'text', true], ['iniciales', 'Iniciales', 'text', true], ['correo', 'Correo', 'email', true], ['clave', 'Clave para entrar', 'text', true], ['permiso', 'Qué puede ver', 'select', ROLES], ['desde', 'No puede entrar antes del', 'date']], { clave: easyKey() }, async o => {
@@ -313,6 +332,7 @@ const A = {
   'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
   'new-memory': b => { const e = b.event && find('events', b.event); F.memory(entry('recuerdo', e ? { event_id: e.id, city_id: e.city_id || null, day: e.day <= today() ? e.day : today() } : {})); }, 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
   'new-receipt': () => F.receipt(), 'new-reminder': () => F.reminder(), 'link-member': () => F.link(), 'new-account': () => F.account(), 'new-key': b => F.newKey(V.person(b.id)), 'edit-member': b => F.member(V.person(b.id)), show: slides, nearby: b => nearby(b.city),
+  'new-task': () => F.task(), task: b => F.task(find('tasks', b.id)), 'task-done': b => F.taskDone(find('tasks', b.id)), 'task-open': async b => { const t = find('tasks', b.id); await quick({ op: 'update', table: 'tasks', match: { id: t.id }, version: t.version, patch: { state: 'abierta' } }); toast('Volvió a la lista.'); },
   'new-mission': () => form('Nueva misión', [['title', 'Misión', 'text', true], ['hint', 'Pista'], ['city_id', 'Ciudad', 'select', cities()], ['secret', 'Secreta hasta llegar a la ciudad', 'check']], {}, o => save('missions', { ...o, scope: scopeOf(o.city_id), position: 100 })),
   'edit-budget': b => { const x = S.budgets.find(y => y.scope === b.v); form('Presupuesto inicial', [['initial', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur]], x || { currency: 'USD' }, async o => { await change(x ? { op: 'update', table: 'budgets', match: { scope: b.v }, patch: o } : { op: 'insert', table: 'budgets', row: { scope: b.v, ...o } }); render(true); }); },
   'toggle-member': async b => { const m = V.person(b.id); if (!await ask(m.active ? '¿Quitar el acceso?' : '¿Habilitar el acceso?', m.active ? `${m.display_name} deja de ver el viaje. La copia sin conexión de su teléfono se borra la próxima vez que la app se conecte.` : `${m.display_name} va a poder ver el viaje ${m.access_from ? 'desde el ' + D.longDay(m.access_from) : 'desde ahora'}.`, m.active ? 'Quitar' : 'Habilitar')) return; await db.update('members', { user_id: b.id }, { active: !m.active }); await store.sync(); render(true); },
@@ -336,7 +356,7 @@ const A = {
   'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
   logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
 };
-let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote'];
+let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote', 'task-done', 'task-open'];
 document.addEventListener('click', async e => {
   const r = e.target.closest('a[data-replace]'); if (r) { e.preventDefault(); location.replace(r.hash); return; }
   const k = e.target.closest('a[data-cat]'); if (k) { e.preventDefault(); return pickCategory(k); }
