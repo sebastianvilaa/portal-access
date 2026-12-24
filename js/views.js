@@ -2,6 +2,7 @@ import { html, icon, raw, prefs } from './ui.js';
 import * as D from './dates.js';
 import * as L from './logic.js';
 import { S, me, settings } from './store.js';
+import { pick } from './portada.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
@@ -36,10 +37,11 @@ export function home() {
   if (p.name === 'despues') return after();
   return p.city ? cityView(p.city, p.day, true) : cityView(S.cities[0], p.day, true);
 }
+const front = () => { const p = pick(); return pic(p?.path, 'par', '', p?.pos); };
 function before(p) {
   const first = S.cities[0], rest = S.cities.slice(1), all = S.guides.filter(g => g.kind === 'curiosidad'), turn = p.days % (all.length || 1), facts = [...all.slice(turn), ...all.slice(0, turn)];
   const nights = D.daysBetween(first.arrives, first.departs);
-  return html`<h1 class="vh">Inicio</h1><section class="cover">${pic(settings().hero || first.hero_path || first.cover_path, 'par')}<div class="shade"></div>
+  return html`<h1 class="vh">Inicio</h1><section class="cover">${front()}<div class="shade"></div>
     <div class="cover-top">${brand()}${user()}</div>
     <div class="count"><p>${p.days === 1 ? 'FALTA' : 'FALTAN'}</p><strong data-count="${p.days}">${p.days}</strong><em>${p.days === 1 ? 'DÍA' : 'DÍAS'}</em>
       <div class="start">${icon('plane', 'ring')}<span>INICIO DEL VIAJE<b>${D.dayMonth(p.start)} ${p.start.slice(0, 4)}</b></span></div></div></section>
@@ -85,7 +87,8 @@ const missing = (field, r) => { const l = admin() ? tasks().filter(t => t[field]
 const land = c => c.country === c.name ? '' : c.country;
 const photos = c => c.editorial?.photos?.length ? c.editorial.photos : [{ path: c.hero_path || c.cover_path, credit: c.credit }].filter(p => p.path);
 /** Fotos de la ciudad: se deslizan hacia el costado. */
-const gallery = c => { const l = photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name, p.pos)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
+/** En el viaje, la portada de la sesión va primero y después siguen las fotos de la ciudad. */
+const gallery = (c, live) => { const p = live && pick(c), l = p ? [p, ...photos(c).filter(x => x.path !== p.path)] : photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name, p.pos)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
 const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
 function cityView(c, day, live) {
   const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
@@ -94,7 +97,7 @@ function cityView(c, day, live) {
   const lodge = S.lodgings.filter(l => l.status !== 'cancelado' && (live ? l.checkin_date <= d && l.checkout_date >= d && (l.city_id === c.id || show === 'manana') : l.city_id === c.id));
   return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${land(c) ? `${land(c)} · ` : ''}${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
     : head(c.name.toUpperCase(), land(c))}
-  <section class="hero">${gallery(c)}<div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${D.range(c.arrives, c.departs)}</b><small>${D.daysBetween(c.arrives, c.departs)} NOCHES</small>`}<span class="cap">${photos(c)[0]?.title || ''}</span></div>${wx(c)}</section>
+  <section class="hero ${live ? 'front' : ''}">${gallery(c, live)}<div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${D.range(c.arrives, c.departs)}</b><small>${D.daysBetween(c.arrives, c.departs)} NOCHES</small>`}<span class="cap">${(live && pick(c) || photos(c)[0])?.title || ''}</span></div>${wx(c)}</section>
   <div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
     ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
@@ -306,7 +309,8 @@ export function more(state, r) {
   ${admin() ? html`<a class="lab" href="#/mas/admin">Laboratorio y administración</a>` : ''}</div>`;
 }
 const ROLE = { admin: 'Administrador', budget: 'Familia y presupuesto familiar', family: 'Familia' };
-export function account(email) { return html`${head('MI CUENTA')}<div class="pad"><dl>${fact('Nombre', me()?.display_name)}${fact('Correo', email)}${fact('Permiso', ROLE[me()?.role])}</dl><button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="dim">Al salir se borra la copia del viaje guardada en este teléfono.</p>${settings().hero_credit ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}${settings().recuerdos_credit ? html`<br>Foto de recuerdos: ${settings().recuerdos_credit}` : ''}</p>` : ''}</div>`; }
+const coverCredits = () => { const l = S.cities.flatMap(c => c.editorial?.portada || []).filter(p => p?.credit); return l.length ? html`<p class="credit">Fotos de la portada: ${l.map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''; };
+export function account(email) { return html`${head('MI CUENTA')}<div class="pad"><dl>${fact('Nombre', me()?.display_name)}${fact('Correo', email)}${fact('Permiso', ROLE[me()?.role])}</dl><button class="btn ghost wide" data-act="logout">Cerrar sesión</button><p class="dim">Al salir se borra la copia del viaje guardada en este teléfono.</p>${coverCredits()}${settings().hero_credit && !S.cities.some(c => c.editorial?.portada?.length) ? html`<p class="credit">Foto de inicio: ${settings().hero_credit}${settings().recuerdos_credit ? html`<br>Foto de recuerdos: ${settings().recuerdos_credit}` : ''}</p>` : ''}</div>`; }
 export const CUR = { EUR: '🇪🇺', GBP: '🇬🇧', CHF: '🇨🇭', USD: '🇺🇸', ARS: '🇦🇷' };
 const curOpt = s => Object.entries(CUR).map(([c, flag]) => html`<option value="${c}" ${c === s ? raw('selected') : ''}>${flag} ${c}</option>`);
 export function preferences() { const p = prefs.get(); return html`${head('PREFERENCIAS')}<div class="pad"><h2 class="h">CONVERSOR</h2><div class="conv two"><label>De<select data-pref="from">${curOpt(p.from || 'EUR')}</select></label><label>A<select data-pref="to">${curOpt(p.to || 'ARS')}</select></label></div><p class="dim">Se abre siempre con estas monedas. Se guardan solo en este teléfono.</p><h2 class="h">INSTALACIÓN</h2><a class="btn ghost wide" href="#/bienvenida">Instalar y activar notificaciones</a></div>`; }
@@ -358,7 +362,7 @@ const entry = j => { const own = j.user_id === me().user_id, bare = plain(j), te
 /** Las pintas sin detalles se resumen en un renglón por día, para no tapar los recuerdos. */
 const dayEntries = l => { const few = l.filter(j => j.kind === 'pinta' && plain(j)); return html`${l.filter(j => !few.includes(j)).map(entry)}${few.length ? html`<a class="line" href="#/mas/pintas">${icon('pint', 'lime')}<span><b>${few.length} ${few.length === 1 ? 'pinta' : 'pintas'}</b></span>${icon('next')}</a>` : ''}`; };
 export function journal() { const l = [...S.journal].sort((a, b) => a.day.localeCompare(b.day) || String(a.created_at).localeCompare(String(b.created_at))), ds = [...new Set(l.map(j => j.day))]; return html`${head('RECUERDOS')}<div class="pad"><div class="shoot"><button class="btn cam" data-act="shoot">${icon('cam')} Sacar foto</button><button class="btn ghost" data-act="gallery">${icon('image')} Galería</button><button class="btn ghost" data-act="new-memory">${icon('edit')} Escribir</button></div>${l.some(j => j.photo_path) ? html`<button class="btn ghost wide" data-act="show">Ver como presentación</button>` : ''}${ds.length ? ds.map(d => html`<h2 class="h day">${D.weekday(d)} <em>${D.dayMonth(d)}</em></h2>${dayEntries(l.filter(j => j.day === d))}`) : empty('Todavía no hay recuerdos', 'Las fotos, misiones y descubrimientos se ordenan solos acá.')}</div>`; }
-function after() { const c = S.cities.at(-1); return html`<section class="cover short">${pic(settings().hero || c.hero_path, 'par')}<div class="shade"></div><div class="cover-top">${brand()}${user()}</div><div class="count"><p>LO QUE VIVIMOS</p><strong class="w">${S.cities.length}</strong><em>CIUDADES</em></div></section>${has('bitacora') ? journal() : ''}`; }
+function after() { return html`<section class="cover short">${front()}<div class="shade"></div><div class="cover-top">${brand()}${user()}</div><div class="count"><p>LO QUE VIVIMOS</p><strong class="w">${S.cities.length}</strong><em>CIUDADES</em></div></section>${has('bitacora') ? journal() : ''}`; }
 
 // ---------- Presupuesto ----------
 const fmt = (n, c) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: c, currencyDisplay: 'code' }).format(n);

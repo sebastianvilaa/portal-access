@@ -4,6 +4,7 @@ import * as store from './store.js';
 import { S, me, settings, change, kv } from './store.js';
 import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed, takenOn } from './ui.js';
 import * as V from './views.js';
+import * as portada from './portada.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
@@ -59,7 +60,20 @@ let stage = null, show1 = null;
 async function stagePage(id) { if (me()?.role !== 'admin') return V.stagePage(); stage ||= await import('./stage.js'); show1 = await stage.load(id).catch(() => null); return V.stagePage(show1, show1 && stage.intro(show1)); }
 async function stageReady() { const r = show1, bad = await stage.prepare(r), p = $('#stage-ready', main); if (!p) return; p.textContent = bad ? `Faltan ${bad} fotos o músicas. Revisá la conexión y volvé a entrar.` : 'Todo listo.'; main.querySelectorAll('[data-act^=stage-]').forEach(b => { b.disabled = false; }); }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
-async function show(img) { try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); img.classList.add('in'); } catch { img.remove(); } }
+async function show(img) {
+  const front = img.closest('.cover,.hero.front');
+  try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); }
+  catch {
+    if (!img.isConnected) return; // la pantalla ya se volvió a dibujar
+    const p = img.matches('.par') && portada.other(img.dataset.src); if (!p) return img.remove();
+    img.dataset.src = p.path; img.style.objectPosition = p.pos || ''; return show(img);
+  }
+  if (front && img.isConnected) { portada.tone(img, front); portada.ahead(); }
+  img.classList.add('in');
+}
+/** Portada de Inicio: una por sesión. Durante el viaje, la del destino actual. */
+let opening = null;
+const newCover = again => { const n = V.now(); return opening = portada.open(n.name === 'durante' ? n.city || S.cities[0] : null, again).catch(() => {}); };
 const spots = m => m.dataset.lat ? [{ id: m.dataset.city, name: m.dataset.name, lat: +m.dataset.lat, lng: +m.dataset.lng, to: m.dataset.to, solo: true }] : S.places.filter(p => p.city_id === m.dataset.city && p.lat != null);
 const viewer = () => import('./photos.js');
 const drawMap = m => import('./map.js').then(x => x.draw(m, spots(m), m.dataset.cat, p => V.gdir(p.solo ? p.to || p.name : `${p.name}, ${p.address || V.city(p.city_id).name}`))).catch(() => { if (!m.map) m.remove(); });
@@ -378,8 +392,8 @@ $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); 
 
 // ---------- Sesión ----------
 function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildren(); gate.hidden = false; $('#status').textContent = msg; document.title = 'Acceso privado'; }
-function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; greet().catch(() => false).then(go => go || render()); }
-async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); gateOn(msg); }
+function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; newCover().then(greet).catch(() => false).then(go => go || render()); }
+async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); await store.wipe(); gateOn(msg); } // la segunda vez, por si una sincronización en cola alcanzó a empezar
 const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
 /** Con “Mantener viaje descargado”, trae en silencio los archivos que falten. */
 let fetching = null;
@@ -388,7 +402,7 @@ const keepDownloaded = () => fetching ||= (async () => {
   if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
 })().catch(() => {}).finally(() => { fetching = null; });
 async function refresh(first) {
-  try { await store.sync(); document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open && !$('#stage')) render(true); } else enter(); keepDownloaded(); }
+  try { await store.sync(); await opening; document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open && !$('#stage')) render(true); } else enter(); keepDownloaded(); }
   catch (e) {
     if (e instanceof store.NoAccess) return leave(denied);
     if (!auth.user) return gateOn('Tu sesión venció. Ingresá de nuevo.');
@@ -403,6 +417,8 @@ $('#form').onsubmit = async e => {
 };
 addEventListener('online', () => refresh()); addEventListener('offline', () => document.body.classList.add('off'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.user && gate.hidden && Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) portada.pause(); else if (portada.rested() && auth.user && gate.hidden) newCover(true).then(() => { if (['', 'inicio'].includes(route().p[0] || '') && !$('#sheet').open && !$('#stage')) render(true); }); });
 
 // ---------- Versiones ----------
 // iOS retoma la app sin recargarla, así que se busca una versión nueva cada vez que vuelve a la pantalla.

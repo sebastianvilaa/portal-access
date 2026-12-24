@@ -66,7 +66,7 @@ async function pull() {
   await kv.set('snap', S); for (const p of fresh) file(p).catch(() => {});
 }
 export const paths = s => [...new Set([
-  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...(c.editorial?.photos || []).map(p => p.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.documents.map(d => d.path),
+  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...[...(c.editorial?.photos || []), ...(c.editorial?.portada || [])].map(p => p?.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.documents.map(d => d.path),
   ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path),
 ].filter(Boolean))];
 
@@ -77,6 +77,8 @@ export async function file(path) {
   const e0 = era, b = await files.get(path); still(e0); await tx('blobs', 'readwrite', s => s.put(b, k(path))).catch(() => {}); return b;
 }
 export async function fileUrl(path) { if (!urls.has(path)) urls.set(path, URL.createObjectURL(await file(path))); return urls.get(path); }
+/** Archivos de esta persona que ya están en el teléfono. */
+export const saved = async () => { const own = k(''); return new Set((await tx('blobs', 'readonly', s => s.getAllKeys())).filter(x => x.startsWith(own)).map(x => x.slice(own.length))); };
 export async function offlineState() { const have = new Set(await tx('blobs', 'readonly', s => s.getAllKeys())), all = paths(S); return { total: all.length, have: all.filter(p => have.has(k(p))).length }; }
 /** Baja solo lo que falta. Los archivos ya guardados no se vuelven a pedir. */
 export async function downloadAll(progress = () => {}) {

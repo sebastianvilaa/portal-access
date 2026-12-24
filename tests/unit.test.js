@@ -60,3 +60,14 @@ test('trenes: cada red se lee igual, con andén, demora y cancelación, y nunca 
   r = REDES.fr.leer(siri('2040-07-02', { dep: '11:39', arr: '14:25' }), fr); assert.deepEqual([r.dep.delay, r.dep.platform, r.arr.estimated, r.status], [15, '7', '2040-07-02T14:25', 'scheduled']); assert.equal(REDES.fr.leer(siri('2040-07-02', { q: '0' }), fr).dep.platform, null); assert.equal(REDES.fr.leer(siri('2040-07-02', { off: '<Cancellation>true</Cancellation>' }), fr).status, 'cancelled');
   assert.equal(REDES.fr.leer(siri('2040-07-01'), fr), null); assert.equal(REDES.fr.leer(siri('2040-07-02', {}, '1234'), fr), null); assert.equal(REDES.fr.leer(siri('2040-07-02'), { ...fr, desde: 'Destino', hasta: 'Origen' }), null); assert.throws(() => REDES.fr.leer('<html>', fr));
 });
+test('portada: no repite la anterior, reparte entre ciudades y rota todas', () => {
+  const l = ['a1', 'a2', 'b1', 'b2', 'c1'].map(p => ({ path: p, city: p[0] })); let seen = []; const out = new Set();
+  for (let i = 0; i < 300; i++) { const p = L.choose(l, seen); assert.notEqual(p.path, seen[0]); if (seen[0]) assert.notEqual(p.city, seen[0][0]); out.add(p.path); seen = [p.path, ...seen.filter(x => x !== p.path)]; }
+  assert.equal(out.size, 5); assert.equal(L.choose([], []), null); assert.equal(L.choose([l[0]], ['a1']).path, 'a1'); assert.equal(L.choose(l.slice(0, 2), ['a1']).path, 'a2');
+});
+test('portada: los textos se leen sobre cualquier foto', () => {
+  const plain = g => new Uint8ClampedArray(64 * 76 * 4).fill(g), zones = [[0.05, 0.05, 0.5, 0.2], [0.05, 0.4, 0.6, 0.95], [0.6, 0.85, 0.95, 0.95]], lum = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  assert.equal(L.legible(plain(10), 64, 76, zones), 0); const white = L.legible(plain(255), 64, 76, zones); assert.ok(white > 0.5 && white <= 0.8, white);
+  const bare = L.legible(plain(255), 64, 76, [[0.6, 0.28, 0.95, 0.4]]); assert.ok((lum(0.94) + 0.05) / (lum(1 - bare) + 0.05) >= 4.5); // donde no hay sombra fija
+  assert.ok(L.legible(plain(120), 64, 76, zones) < white);
+});
