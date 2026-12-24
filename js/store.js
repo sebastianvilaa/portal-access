@@ -55,16 +55,18 @@ async function pull() {
   const next = { ...blank(), members, at: new Date().toISOString() };
   names.forEach((t, i) => { next[t] = got[i]; });
   // Un documento que dejó de estar permitido tampoco queda en el teléfono.
-  const allowed = new Set(paths(next));
+  const allowed = new Set(paths(next)), gone = new Set();
   for (const key of await tx('blobs', 'readonly', s => s.getAllKeys())) {
     const p = key.slice(key.indexOf(':') + 1);
-    if (!key.startsWith(auth.user.id + ':') || (!allowed.has(p) && !(await queued()).some(o => o.path === p))) { await tx('blobs', 'readwrite', s => s.delete(key)); urls.delete(p); }
+    if (!key.startsWith(auth.user.id + ':') || (!allowed.has(p) && !(await queued()).some(o => o.path === p))) { await tx('blobs', 'readwrite', s => s.delete(key)); URL.revokeObjectURL(urls.get(p)); urls.delete(p); gone.add(p); }
   }
+  // Si se reemplazó un archivo que estaba guardado, el nuevo ocupa su lugar sin esperar otra descarga.
+  const fresh = next.documents.filter(d => d.path && gone.has(S.documents.find(o => o.id === d.id)?.path)).map(d => d.path);
   const wait = await queued(); still(e0); S = next; for (const o of wait) apply(o);
-  await kv.set('snap', S);
+  await kv.set('snap', S); for (const p of fresh) file(p).catch(() => {});
 }
 export const paths = s => [...new Set([
-  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...(c.editorial?.photos || []).map(p => p.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...s.documents.map(d => d.path),
+  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...(c.editorial?.photos || []).map(p => p.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.documents.map(d => d.path),
   ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path),
 ].filter(Boolean))];
 

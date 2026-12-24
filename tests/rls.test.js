@@ -30,20 +30,20 @@ test('familia: sin importes, sin extensión individual', async () => {
   for (const t of ['expenses', 'budgets', 'change_log']) assert.equal(await count(u, t), 0, t);
   for (const t of ['cities', 'events', 'lodgings', 'places', 'documents', 'reminders']) assert.equal(await count(u, t, `scope='solo'`), 0, t);
   assert.equal(await count(u, 'cities'), 2);
-  assert.equal(await count(u, 'documents'), 1);
+  assert.equal(await count(u, 'documents'), 2);
   assert.equal(await count(u, 'reminders', 'money'), 0);
-  assert.deepEqual((await as(u, 'select name from storage.objects order by 1')).rows.map(r => r.name), ['docs/a.pdf', 'media/family/x.jpg']);
+  assert.deepEqual((await as(u, 'select name from storage.objects order by 1')).rows.map(r => r.name), ['docs/a.pdf', 'docs/d.pdf', 'media/family/casa-1.jpg', 'media/family/casa-2.jpg', 'media/family/tour-1.jpg', 'media/family/x.jpg']);
 });
 test('presupuesto: ve el familiar, no el individual', async () => {
   const u = ids.budget;
   assert.equal(await count(u, 'expenses'), 2);
   assert.equal(await count(u, 'budgets'), 1);
-  assert.equal(await count(u, 'documents'), 2);
+  assert.equal(await count(u, 'documents'), 3);
   assert.equal(await count(u, 'cities', `scope='solo'`), 0);
   await denied(as(u, `insert into expenses(scope,category,concept,status,amount,currency) values('solo','x','x','pagado',1,'EUR')`));
 });
 test('administrador ve todo', async () => {
-  for (const [t, n] of [['cities', 3], ['expenses', 3], ['documents', 3], ['budgets', 2], ['storage.objects', 5]]) assert.equal(await count(ids.admin, t), n, t);
+  for (const [t, n] of [['cities', 3], ['expenses', 3], ['documents', 4], ['budgets', 2], ['storage.objects', 10]]) assert.equal(await count(ids.admin, t), n, t);
 });
 test('solo el administrador edita itinerario, permisos y ajustes', async () => {
   for (const u of [ids.family, ids.budget]) {
@@ -144,7 +144,7 @@ test('estado de vuelos: consulta solo cuando toca, respeta el tope y avisa cambi
 });
 test('carga de contenido: solo desde la base o el administrador, con vista previa, todo o nada', async () => {
   const run = async (a, ops) => (await pool.query('select private.cargar($1,$2) v', [JSON.stringify(ops), a === 'simular'])).rows[0].v;
-  for (const f of [`content_import('[]',true)`, `private.cargar('[]')`, 'private.conciliar(null)', `private.archivo('x','{}')`]) for (const u of [ids.family, ids.budget, ids.outsider, null]) await denied(as(u, `select ${f}`));
+  for (const f of [`content_import('[]',true)`, `private.cargar('[]')`, 'private.conciliar(null)', `private.archivo('x','{}')`, `private.eliminar_documento('30000000-0000-4000-8000-000000000001','x','x')`, `private.reemplazar_documento('30000000-0000-4000-8000-000000000001','x','x','x')`, 'private.restaurar_documento(1)', 'private.ver_papelera()', `private.cancelar_alojamiento('10000000-0000-4000-8000-000000000001','x','x')`, `private.cambiar_alojamiento('10000000-0000-4000-8000-000000000001','x','x','{}')`]) for (const u of [ids.family, ids.budget, ids.outsider, null]) await denied(as(u, `select ${f}`));
   for (const f of [`content_key_create('x',current_date+10)`, 'content_key_list()', `content_call('x','leer')`, `private.cargar('[]')`, `flight_secret('x')`, `file_claim('x',null)`, `file_done('x',null,'x')`]) await denied(as(ids.admin, `select ${f}`));
   const T = '20000000-0000-4000-8000-000000000003', ev = async () => (await pool.query('select * from events where id=$1', [T])).rows[0];
   const alta = { tabla: 'events', ref: 'tour-x', datos: { scope: 'family', city_id: 'uno', kind: 'tour', title: 'Tour X', status: 'planificado', day: '2040-03-04', starts: '10:00', tz: 'Europe/London', details: { notas: 'Hola' } } };
@@ -198,4 +198,46 @@ test('presentaciones: solo las lee quien administra y el código no abre nada', 
   const call = async k => (await as(null, 'select stage_signal($1) v', [k], { keep: true })).rows[0].v; assert.equal(await call('llave'), false);
   await as(ids.admin, `select stage_arm('x',true)`, [], { keep: true }); assert.deepEqual([await call('otra'), await call('llave'), await call('llave')], [false, true, true]); await as(ids.admin, `select stage_arm('x',false)`, [], { keep: true }); assert.equal(await call('llave'), false);
   await pool.query('delete from private.stage_keys'); await pool.query('delete from stage');
+});
+test('fichas: ámbito de las fotos, sin importes ni PIN, y galería desde un enlace', async () => {
+  const L = '10000000-0000-4000-8000-000000000001', L2 = '10000000-0000-4000-8000-000000000002', run = async (id, details, extra = {}) => (await pool.query('select private.cargar($1,false) v', [JSON.stringify([{ tabla: 'lodgings', id, reemplazar_pendiente: true, datos: { details, ...extra } }])])).rows[0].v;
+  assert.deepEqual([await count(ids.family, 'lodgings', `id='${L2}'`), await count(ids.budget, 'lodgings', `id='${L2}'`), await count(ids.later, 'lodgings'), await count(ids.outsider, 'lodgings'), await count(ids.admin, 'lodgings', `id='${L2}'`)], [0, 0, 0, 0, 1]);
+  for (const u of [ids.family, ids.budget]) { assert.equal(await count(u, 'storage.objects', `name='media/solo/refugio.jpg'`), 0); assert.equal(await count(u, 'storage.objects', `name='media/family/casa-1.jpg'`), 1); } await denied(as(null, 'select * from lodgings')); await denied(as(ids.family, `select private.foto('x','lodgings','${L}')`));
+  const bad = async (id, d, m, x) => { const r = await run(id, d, x); assert.equal(r.ok, false); assert.match(r.error, m); };
+  for (const t of ['Depósito £150', 'Son 1.134 euros', 'USD 20', '€ 50 por día']) await bad(L, { condiciones: [t] }, /importes/); await bad(L, {}, /importes/, { instructions: 'Llevar GBP 100' });
+  await bad(L, { condiciones: ['PIN: 4821'] }, /PIN/); await bad(L, { enlace: 'http://x.test' }, /https/); await bad(L, { fotos: [{ path: 'media/solo/refugio.jpg' }] }, /media\/family/); await bad(L2, { fotos: [{ path: 'media/family/casa-1.jpg' }] }, /media\/solo/); await bad(L, { fotos: [{ path: 'docs/b.pdf' }] }, /media/);
+  assert.equal((await run(L2, { condiciones: ['Impuesto CHF 10'] })).ok, true); // el ámbito individual sí admite importes
+  const fotos = async () => (await pool.query(`select details->'fotos' f from lodgings where id=$1`, [L])).rows[0].f, two = await fotos();
+  assert.equal((await run(L, { fotos: [two[1], two[0]] })).resultados[0].accion, 'edición'); assert.equal((await run(L, { fotos: [two[0]] })).resultados[0].accion, 'edición'); assert.equal((await fotos()).length, 1); assert.equal((await run(L, { fotos: [two[0]] })).resultados[0].accion, 'sin cambios');
+  const s = await secret(), traer = async sha => { const j = (await pool.query(`select private.foto('https://uc1.dl.dropboxusercontent.com/x','lodgings',$1,'Balcón','Booking') v`, [L])).rows[0].v; const c = (await pool.query('select file_claim($1,$2) v', [s, j])).rows[0].v; assert.match(c.data.nombre, /^ficha-/); assert.equal(c.data.scope, 'family'); await pool.query('select file_done($1,$2,$3,$4)', [s, j, sha, { path: `media/family/${c.data.nombre}.jpg` }]); return (await pool.query('select state from private.file_jobs where id=$1', [j])).rows[0].state; };
+  assert.equal(await traer('e'.repeat(64)), 'listo'); assert.deepEqual((await fotos()).map(f => f.title), ['Living', 'Balcón']); assert.equal(await traer('e'.repeat(64)), 'repetido'); assert.equal((await fotos()).length, 2);
+});
+
+test('papelera: eliminar, reemplazar y restaurar documentos', async () => {
+  const D1 = '30000000-0000-4000-8000-000000000009', q = async (t, a = []) => (await pool.query(t, a)).rows[0]?.v, fila = async id => q('select to_jsonb(d) v from documents d where id=$1', [id]), ve = (u, path) => count(u, 'storage.objects', `name='${path}'`);
+  await pool.query(`update expenses set document_id=$1 where id=(select id from expenses order by id limit 1)`, [D1]); const antes = await fila(D1), total = await q('select count(*)::int v from documents');
+  await assert.rejects(q('select private.eliminar_documento($1,$2,$3) v', [D1, 'Otro título', 'x']), /no coincide/); await assert.rejects(q('select private.eliminar_documento($1,$2,$3) v', [D1, antes.title, ' ']), /motivo/); assert.equal(await q('select count(*)::int v from documents'), total);
+  assert.equal(await ve(ids.family, antes.path), 1); const r = await q('select private.eliminar_documento($1,$2,$3) v', [D1, antes.title, 'Duplicado']); assert.ok(r.ok && r.papelera);
+  assert.equal(await q('select count(*)::int v from documents'), total - 1); assert.equal(await count(ids.family, 'documents', `id='${D1}'`), 0); assert.equal(await ve(ids.family, antes.path), 0); assert.equal(await ve(ids.budget, antes.path), 0);
+  await denied(as(ids.family, 'select * from private.papelera')); await denied(as(ids.admin, 'select * from private.papelera')); await denied(as(null, 'select * from private.papelera'));
+  const log = await q(`select to_jsonb(c) v from change_log c where tbl='documents' and row_id=$1 order by id desc limit 1`, [D1]); assert.deepEqual([log.action, log.via, log.before.title], ['DELETE', 'ChatGPT', antes.title]); assert.equal(await count(ids.family, 'change_log'), 0);
+  assert.equal((await q('select to_jsonb(p) v from private.ver_papelera() p limit 1')).motivo, 'Duplicado');
+  assert.ok((await q('select private.restaurar_documento($1) v', [r.papelera])).ok); const vuelta = await fila(D1); assert.deepEqual({ ...vuelta, version: 0, updated_at: 0 }, { ...antes, version: 0, updated_at: 0 }); assert.equal(vuelta.version, antes.version + 1); assert.equal(await ve(ids.family, antes.path), 1);
+  assert.equal(await q('select count(*)::int v from expenses where document_id=$1', [D1]), 1); await assert.rejects(q('select private.restaurar_documento($1) v', [r.papelera]), /Ya se restauró/);
+  // reemplazo: mismo documento, archivo nuevo
+  const url = 'https://uc1.dl.dropboxusercontent.com/x', s = await secret(); await assert.rejects(q('select private.reemplazar_documento($1,$2,$3,$4) v', [D1, antes.title, url, 'Original']), /p_sin_importes/);
+  const cambia = async (sha, sin, path) => { const j = await q('select private.reemplazar_documento($1,$2,$3,$4,$5) v', [D1, antes.title, url, 'Original', sin]); await q('select file_claim($1,$2) v', [s, j]); const a = await q('select file_done($1,$2,$3) v', [s, j, sha]); if (a?.seguir) { await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1)`, [path]); await q('select file_done($1,$2,$3,$4) v', [s, j, sha, { path, mime: 'application/pdf', size: 9 }]); } return q('select to_jsonb(f) v from private.file_jobs f where id=$1', [j]); };
+  const j1 = await cambia('1a'.repeat(32), false, 'docs/nuevo.pdf'); assert.equal(j1.state, 'listo'); let f = await fila(D1); assert.deepEqual([f.path, f.title, f.lodging_id, f.has_prices], ['docs/nuevo.pdf', antes.title, antes.lodging_id, true]);
+  assert.equal(await count(ids.family, 'documents', `id='${D1}'`), 0); assert.equal(await count(ids.budget, 'documents', `id='${D1}'`), 1); for (const u of [ids.family, ids.budget]) assert.equal(await ve(u, antes.path), 0); assert.equal(await ve(ids.family, 'docs/nuevo.pdf'), 0);
+  assert.equal((await cambia('1a'.repeat(32), true, 'docs/z.pdf')).state, 'repetido');
+  assert.ok((await q('select private.restaurar_documento($1) v', [j1.result.papelera])).ok); f = await fila(D1); assert.deepEqual([f.path, f.has_prices], [antes.path, false]); assert.equal((await q('select to_jsonb(p) v from private.ver_papelera() p limit 1')).tipo, 'reemplazado');
+  // un borrado hecho por otro camino también pasa por la papelera
+  await pool.query('delete from documents where id=$1', [D1]); const p = await q('select to_jsonb(p) v from private.ver_papelera() p limit 1'); assert.deepEqual([p.tipo, p.via], ['eliminado', 'sql']); await q('select private.restaurar_documento($1) v', [p.papelera]); assert.ok(await fila(D1));
+});
+test('alojamientos: cancelar y cambiar sin perder ficha, comprobante ni historial', async () => {
+  const L = '10000000-0000-4000-8000-000000000001', q = async (t, a = []) => (await pool.query(t, a)).rows[0]?.v; await pool.query(`update lodgings set sync_state='conciliado' where id=$1`, [L]); const l = await q('select to_jsonb(l) v from lodgings l where id=$1', [L]);
+  await assert.rejects(q('select private.cambiar_alojamiento($1,$2,$3,$4) v', [L, 'Otro', 'x', { name: 'N' }]), /no coincide/); await assert.rejects(q('select private.cambiar_alojamiento($1,$2,$3,$4) v', [L, l.name, 'x', {}]), /Falta el nombre/); await assert.rejects(q('select private.cambiar_alojamiento($1,$2,$3,$4) v', [L, l.name, 'Costaba £200', { name: 'N' }]), /importes/); assert.equal(await q('select status v from lodgings where id=$1', [L]), 'confirmado');
+  const r = await q('select private.cambiar_alojamiento($1,$2,$3,$4) v', [L, l.name, 'Mejor ubicación', { name: 'Casa Nueva', address: 'Plaza 1', details: { camas: '2' } }]); const v = await q('select to_jsonb(l) v from lodgings l where id=$1', [L]), n = await q('select to_jsonb(l) v from lodgings l where id=$1', [r.nuevo]);
+  assert.deepEqual([v.status, v.details.cancelacion.reemplazo, v.details.camas, v.instructions], ['cancelado', r.nuevo, l.details.camas, l.instructions]); assert.deepEqual([n.scope, n.city_id, n.checkin_date, n.checkout_date, n.status, n.details.anterior, n.details.camas], [l.scope, l.city_id, l.checkin_date, l.checkout_date, 'confirmado', L, '2']);
+  assert.equal(await q('select count(*)::int v from documents where lodging_id=$1', [L]), 1); assert.equal(await q(`select (before->>'status') || '>' || (after->>'status') v from change_log where row_id=$1 order by id desc limit 1`, [L]), 'confirmado>cancelado'); await assert.rejects(q('select private.cancelar_alojamiento($1,$2,$3) v', [L, l.name, 'x']), /Ya estaba/);
 });

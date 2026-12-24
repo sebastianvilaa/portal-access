@@ -6,7 +6,7 @@ const rpc = async (f: string, body: unknown) => {
   const t = await r.text(); return t ? JSON.parse(t) : null;
 };
 const TYPES: [string, string, number[]][] = [['application/pdf', 'pdf', [0x25, 0x50, 0x44, 0x46]], ['image/jpeg', 'jpg', [0xff, 0xd8, 0xff]], ['image/png', 'png', [0x89, 0x50, 0x4e, 0x47]], ['audio/mpeg', 'mp3', [0x49, 0x44, 0x33]]];
-const HOSTS = /^([a-z0-9-]+\.dl\.dropboxusercontent\.com|upload\.wikimedia\.org)$/, MAX = 15 * 1024 * 1024;
+const HOSTS = /^([a-z0-9-]+\.dl\.dropboxusercontent\.com|upload\.wikimedia\.org)$/, MAX = 15 * 1024 * 1024, PHOTO = 1.5 * 1024 * 1024;
 Deno.serve(async (req) => {
   const secret = req.headers.get('x-cron-secret') ?? '', { id } = await req.json().catch(() => ({}));
   let job; try { job = secret && id ? await rpc('file_claim', { p_secret: secret, p_id: id }) : null; } catch { job = null; }
@@ -22,6 +22,7 @@ Deno.serve(async (req) => {
     const music = type?.[1] === 'mp3', solo = job.kind === 'foto' && job.data.scope === 'solo';
     if (!type || (music && !solo) || (job.kind === 'foto' && type[1] === 'pdf')) throw new Error(job.kind === 'foto' ? 'Tiene que ser JPG o PNG. El audio, MP3 y solo privado' : 'Solo se admiten PDF, JPG y PNG');
     if (data.length > MAX) throw new Error('El archivo supera 15 MB');
+    if (job.kind === 'foto' && !music && data.length > PHOTO) throw new Error('La foto supera 1,5 MB: reducila a unos 1600 píxeles de lado');
     const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(x => x.toString(16).padStart(2, '0')).join('');
     if (!(await done(sha))?.seguir) return new Response('Listo');
     const to = job.kind === 'foto' ? `media/${job.data.scope}/${job.data.nombre}.${type[1]}` : `docs/${crypto.randomUUID()}.${type[1]}`;

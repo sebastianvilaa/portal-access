@@ -66,7 +66,8 @@ function cityView(c, day, live) {
     ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
-    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${l.photo_path ? pic(l.photo_path) : cover(c)}</a>`)}
+    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${shots(l)[0] ? pic(shots(l)[0].path) : cover(c)}</a>`)}
+    ${admin() && show === 'todo' ? S.lodgings.filter(l => l.status === 'cancelado' && l.city_id === c.id).map(l => other(l.id, 'Alojamiento cancelado')) : ''}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : story(c)}</div>`;
 }
 function story(c) {
@@ -108,14 +109,16 @@ function live(e) {
   <dl>${fact('Andén', x.dep.platform)}${fact('Andén de llegada', x.arr.platform)}${fact('Terminal', x.dep.terminal)}${fact('Puerta', x.dep.gate)}${fact('Terminal de llegada', x.arr.terminal)}${fact('Puerta de llegada', x.arr.gate)}${fact('Cinta de equipaje', x.arr.belt)}</dl>
   <p class="dim">${f.source} · consultado el ${D.stamp(f.checked_at)}.${x.old ? ' Puede estar desactualizado.' : ''} Confirmalo en las pantallas ${train ? 'de la estación' : 'del aeropuerto'}.</p>${link}</section>`;
 }
+const changed = e => e.previous ? html`<div class="alert"><b>Cambió el horario</b><p><s>${e.previous.starts}${e.previous.ends ? ' → ' + e.previous.ends : ''}</s> &nbsp; <strong>${e.starts}${e.ends ? ' → ' + e.ends : ''}</strong></p><small>${e.previous.source || ''}</small></div>` : '';
 export function eventPage(id) {
   const e = S.events.find(x => x.id === id); if (!e) return gone();
+  if (['tour', 'actividad'].includes(e.kind)) return activityPage(e);
   const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = L.docsFor(e, tickets()), c = city(e.city_id);
   const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null;
   return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   <section class="hero low">${d.foto ? pic(d.foto) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
   <div class="pad">${chip(e.status)}
-  ${e.previous ? html`<div class="alert"><b>Cambió el horario</b><p><s>${e.previous.starts}${e.previous.ends ? ' → ' + e.previous.ends : ''}</s> &nbsp; <strong>${e.starts}${e.ends ? ' → ' + e.ends : ''}</strong></p><small>${e.previous.source || ''}</small></div>` : ''}
+  ${changed(e)}
   ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
   ${move ? live(e) : ''}
   ${be ? html`<div class="tip"><small>RECOMENDACIÓN DE LA APP, NO ES UN HORARIO OFICIAL</small><p>Estar en ${d.desde || e.place || 'el lugar'} a las <b>${D.localTime(e.tz, be)}</b>${D.localDay(e.tz, be) !== e.day ? ' del día anterior' : ''}.</p>${d.salida_alojamiento ? html`<p>Salir del alojamiento a las <b>${d.salida_alojamiento}</b>.</p>` : ''}</div>` : ''}
@@ -123,13 +126,57 @@ export function eventPage(id) {
   <dl>${fact('Lugar', e.place)}${fact('Proveedor', e.provider)}${fact('Servicio', d.servicio)}${fact('Terminal', d.terminal)}${fact('Asientos', d.asientos)}${fact('Equipaje', d.equipaje)}${fact('Duración', d.duracion)}${fact('Recorrido', d.recorrido)}${fact('Notas', d.notas)}${fact('Fuente', e.source)}</dl>
   <div class="row">${docs.map(x => html`<a class="btn" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`)}${e.maps_query || e.place ? html`<a class="btn ghost" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${d.enlace && /^https:/.test(d.enlace) ? html`<a class="btn ghost" href="${d.enlace}" target="_blank" rel="noopener">Sitio oficial</a>` : ''}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}</div>${sync(e)}</div>`;
 }
+// ---------- Fichas de alojamientos y actividades ----------
+const shots = r => { const f = (r.details?.fotos || []).filter(p => p?.path), one = r.photo_path || r.details?.foto; return f.length || !one ? f : [{ path: one }]; };
+/** Encabezado con las fotos propias. Sin fotos muestra la ciudad y lo aclara, para no confundirla con el lugar. */
+function top(r, c, kind) {
+  const l = shots(r), table = r.checkin_date ? 'lodgings' : 'events';
+  return html`<section class="hero tall">${l.length ? html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${r.name || r.title}">${l.map((p, i) => html`<figure><button data-act="photo" data-t="${table}" data-id="${r.id}" data-n="${i}" aria-label="Ampliar la foto ${i + 1} de ${l.length}">${pic(p.path, '', p.title || '', p.pos)}</button></figure>`)}</div>` : cover(c)}<div class="shade"></div>
+    ${l.length > 1 ? html`<div class="nth" aria-hidden="true">1 / ${l.length}</div><div class="dots" hidden>${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}
+    <div class="when"><small>${kind}</small><strong class="t">${r.name || r.title}</strong><span class="cap">${l.length ? l[0].title || '' : c ? `Foto de ${c.name}` : ''}</span></div></section>`;
+}
+const block = (t, v) => v ? html`<section><h2 class="h">${t}</h2>${v}</section>` : '';
+const bullets = l => l?.length ? html`<ul class="dots-l">${l.map(x => html`<li>${x}</li>`)}</ul>` : '';
+const specs = l => { const x = l.filter(([, v]) => v); return x.length ? html`<dl class="specs">${x.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>` : ''; };
+const SITE = [[/(^|\.)booking\.com$/, 'Ver en Booking'], [/(^|\.)airbnb\.[a-z.]+$/, 'Ver en Airbnb'], [/(^|\.)civitatis\.com$/, 'Ver en Civitatis']];
+const site = u => { if (!/^https:/.test(u || '')) return ''; let h; try { h = new URL(u).hostname; } catch { return ''; } return html`<a class="btn ghost" href="${u}" target="_blank" rel="noopener">${SITE.find(([r]) => r.test(h))?.[1] || 'Sitio oficial'}</a>`; };
+const point = (r, name) => has('mapa') && Number.isFinite(r.details?.lat) && Number.isFinite(r.details?.lng) ? html`<div id="map" class="one" data-city="ficha-${r.id}" data-lat="${r.details.lat}" data-lng="${r.details.lng}" data-name="${name}" data-to="${r.maps_query || r.address || r.place || ''}" role="region" aria-label="Mapa: ${name}"></div>` : '';
+const papers = (l, none) => l.length ? l.map(x => html`<a class="btn ghost" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`) : admin() ? html`<p class="dim">${none}</p>` : '';
+/** Lo que falta completar lo ve solo quien administra. */
+const todo = (r, table) => !admin() ? '' : html`${r.details?.pendientes?.length ? html`<div class="tip"><small>FALTA COMPLETAR · SOLO LO VES VOS</small>${bullets(r.details.pendientes)}</div>` : ''}<button class="btn ghost" data-act="add-photos" data-t="${table}" data-id="${r.id}">${icon('image')} Agregar fotos</button>`;
+const credits = r => { const l = shots(r).filter(p => p.credit); return l.length ? html`<p class="credit">Fotos: ${l.map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''; };
+const phone = t => { const m = /\+\d[\d ()-]{6,}\d/.exec(t || ''); return m ? html`<a class="btn ghost" href="tel:${m[0].replace(/[^+\d]/g, '')}">${icon('chat')} Llamar</a>` : ''; };
+
+const other = (id, t) => { const x = S.lodgings.find(l => l.id === id); return x ? html`<a class="link" href="#/alojamiento/${x.id}">${t}: ${x.name}</a>` : ''; };
 export function lodgingPage(id) {
-  const l = S.lodgings.find(x => x.id === id); if (!l) return gone(); const c = city(l.city_id);
-  return html`${head('ALOJAMIENTO', c.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
-  <section class="hero low">${l.photo_path ? pic(l.photo_path) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${l.name}</strong></div></section><div class="pad">${l.status !== 'confirmado' ? html`<span class="chip pendiente">${l.status}</span>` : ''}
-  <div class="clock"><div><small>CHECK-IN</small><strong>${l.checkin_time || '—'}</strong><small>${D.dayMonth(l.checkin_date)}</small></div><i></i><div><small>CHECK-OUT</small><strong>${l.checkout_time || '—'}</strong><small>${D.dayMonth(l.checkout_date)}</small></div></div>
-  <dl>${fact('Dirección', l.address || 'Por confirmar')}${fact('Cómo entrar', l.instructions)}${fact('Contacto', l.contact)}${fact('Fuente', l.source)}</dl>
-  <div class="row"><a class="btn" href="${gdir(l.maps_query || l.address || l.name + ', ' + c.name)}" target="_blank" rel="noopener">${icon('nav')} Volver al alojamiento</a>${l.address ? html`<button class="btn ghost" data-act="copy" data-v="${l.address}">Copiar dirección</button>` : ''}</div>${sync(l)}</div>`;
+  const l = S.lodgings.find(x => x.id === id); if (!l) return gone();
+  const c = city(l.city_id), d = l.details || {}, n = D.daysBetween(l.checkin_date, l.checkout_date), to = l.maps_query || l.address || `${l.name}, ${c?.name}`;
+  return html`${head('ALOJAMIENTO', c?.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
+  ${top(l, c, d.unidad || '')}<div class="pad">${l.status !== 'confirmado' ? html`<span class="chip pendiente">${l.status}</span>` : ''}
+  ${l.status === 'cancelado' ? html`<div class="tip"><small>YA NO ES NUESTRO ALOJAMIENTO</small><p>${[d.cancelacion?.fecha && `Se canceló el ${D.dayMonth(d.cancelacion.fecha).toLowerCase()}.`, admin() && d.cancelacion?.motivo].filter(Boolean).join(' ')}</p>${other(d.cancelacion?.reemplazo, 'Ver el actual')}</div>` : ''}
+  ${d.resumen ? html`<p class="lead">${d.resumen}</p>` : ''}
+  <div class="clock"><div><small>CHECK-IN</small><strong>${l.checkin_time || '—'}</strong><small>${D.weekday(l.checkin_date)} ${D.dayMonth(l.checkin_date)}</small></div><i>${n} ${n === 1 ? 'noche' : 'noches'}</i><div><small>CHECK-OUT</small><strong>${l.checkout_time || '—'}</strong><small>${D.weekday(l.checkout_date)} ${D.dayMonth(l.checkout_date)}</small></div></div>
+  <div class="row"><a class="btn" href="${gdir(to)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>${papers(tickets().filter(x => x.lodging_id === l.id), 'Falta el comprobante original.')}</div>
+  ${specs([['Dormitorios', d.dormitorios], ['Camas', d.camas], ['Baños', d.banos], ['Superficie', d.superficie], ['Capacidad', d.capacidad]])}
+  ${d.servicios?.length ? block('SERVICIOS', html`<ul class="tags">${d.servicios.map(x => html`<li>${x}</li>`)}</ul>`) : ''}
+  ${block('DÓNDE QUEDA', html`<p>${l.address || 'Dirección por confirmar'}</p>${d.zona ? html`<p class="dim">${d.zona}</p>` : ''}${point(l, l.name)}${l.address ? html`<button class="link" data-act="copy" data-v="${l.address}">Copiar dirección</button>` : ''}`)}
+  ${l.instructions || l.contact ? block('CÓMO ENTRAR', html`${l.instructions ? html`<p class="pre">${l.instructions}</p>` : ''}${l.contact ? html`<p class="dim">${l.contact}</p>${phone(l.contact)}` : ''}`) : ''}
+  ${d.condiciones?.length ? block('PARA TENER EN CUENTA', bullets(d.condiciones)) : ''}
+  <div class="row">${site(d.enlace)}${todo(l, 'lodgings')}</div>${admin() ? other(d.anterior, 'Reserva anterior') : ''}${l.source ? html`<p class="dim">Fuente: ${l.source}</p>` : ''}${credits(l)}${sync(l)}</div>`;
+}
+/** Tours y visitas. Los traslados conservan su propia pantalla. */
+function activityPage(e) {
+  const d = e.details || {}, c = city(e.city_id), docs = L.docsFor(e, tickets()), at = e.starts && D.instant(e.day, e.starts, e.tz), be = at && d.anticipacion_min ? new Date(at - d.anticipacion_min * 60000) : null;
+  return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
+  ${top(e, c, c?.name || '')}<div class="pad">${chip(e.status)}
+  ${changed(e)}${e.description ? html`<p class="lead">${e.description}</p>` : ''}
+  <div class="clock"><div><small>${e.starts ? 'EMPIEZA' : 'MOMENTO'}</small><strong>${e.starts || e.part || 'A definir'}</strong><small>${D.weekday(e.day)} ${D.dayMonth(e.day)}</small></div>${be ? html`<i></i><div><small>LLEGAR A LAS</small><strong>${D.localTime(e.tz, be)}</strong><small>${d.anticipacion_de ? `lo pide ${d.anticipacion_de}` : 'recomendación de la app'}</small></div>` : e.ends ? html`<i></i><div><small>TERMINA</small><strong>${e.ends}</strong></div>` : ''}</div>
+  <div class="row">${e.maps_query || e.place ? html`<a class="btn" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${papers(docs, e.status === 'confirmado' ? 'Falta el bono oficial.' : '')}</div>
+  ${specs([['Duración', d.duracion], ['Idioma', d.idioma], ['Van', d.participantes], ['Termina en', d.termina], ['Salir del alojamiento', d.salida_alojamiento], ['Con', e.provider]])}
+  ${e.place ? block(d.encuentro ? 'PUNTO DE ENCUENTRO' : 'DÓNDE ES', html`<p>${e.place}</p>${d.encuentro ? html`<p class="dim">${d.encuentro}</p>` : ''}${point(e, e.place)}`) : ''}
+  ${d.recorrido ? block('EL RECORRIDO', html`<p class="pre">${d.recorrido}</p>`) : ''}
+  ${d.practica?.length ? block('INFORMACIÓN PRÁCTICA', bullets(d.practica)) : ''}${d.contacto ? block('CONTACTO', html`<p>${d.contacto}</p>${phone(d.contacto)}`) : ''}${d.notas ? block('NOTAS', html`<p class="pre">${d.notas}</p>`) : ''}
+  <div class="row">${site(d.enlace)}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}${todo(e, 'events')}</div>${e.source ? html`<p class="dim">Fuente: ${e.source}</p>` : ''}${credits(e)}${sync(e)}</div>`;
 }
 
 // ---------- Explorar ----------

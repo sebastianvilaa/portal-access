@@ -59,7 +59,9 @@ async function stagePage(id) { if (me()?.role !== 'admin') return V.stagePage();
 async function stageReady() { const r = show1, bad = await stage.prepare(r), p = $('#stage-ready', main); if (!p) return; p.textContent = bad ? `Faltan ${bad} fotos o músicas. Revisá la conexión y volvé a entrar.` : 'Todo listo.'; main.querySelectorAll('[data-act^=stage-]').forEach(b => { b.disabled = false; }); }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
 async function show(img) { try { img.src = await store.fileUrl(img.dataset.src); await img.decode(); img.classList.add('in'); } catch { img.remove(); } }
-const drawMap = m => import('./map.js').then(x => x.draw(m, S.places.filter(p => p.city_id === m.dataset.city && p.lat != null), m.dataset.cat, p => V.gdir(`${p.name}, ${p.address || V.city(p.city_id).name}`))).catch(() => { if (!m.map) m.remove(); });
+const spots = m => m.dataset.lat ? [{ id: m.dataset.city, name: m.dataset.name, lat: +m.dataset.lat, lng: +m.dataset.lng, to: m.dataset.to, solo: true }] : S.places.filter(p => p.city_id === m.dataset.city && p.lat != null);
+const viewer = () => import('./photos.js');
+const drawMap = m => import('./map.js').then(x => x.draw(m, spots(m), m.dataset.cat, p => V.gdir(p.solo ? p.to || p.name : `${p.name}, ${p.address || V.city(p.city_id).name}`))).catch(() => { if (!m.map) m.remove(); });
 /** Cambia solo la lista y los lugares marcados: no mueve la pantalla ni reinicia el mapa. */
 function pickCategory(a) {
   const { q } = route(), cid = q.get('ciudad') || $('#map', main)?.dataset.city || V.now().city?.id || S.cities[0]?.id, cat = a.dataset.cat, box = $('#places', main), m = $('#map', main);
@@ -83,7 +85,7 @@ function hydrate() {
 function slidesOf(g) {
   const dots = [...main.querySelectorAll('.dots i')], cap = $('.cap', main); if (!dots.length) return;
   g.querySelectorAll('img[data-src]').forEach(i => { seen.unobserve(i); show(i); });
-  g.addEventListener('scroll', () => { const n = Math.min(dots.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth))); if (dots[n].classList.contains('on')) return; dots.forEach((d, i) => d.classList.toggle('on', i === n)); cap.textContent = dots[n].dataset.t; }, { passive: true });
+  g.addEventListener('scroll', () => { const n = Math.min(dots.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth))); if (dots[n].classList.contains('on')) return; dots.forEach((d, i) => d.classList.toggle('on', i === n)); cap.textContent = dots[n].dataset.t; const nth = $('.nth', main); if (nth) nth.textContent = `${n + 1} / ${dots.length}`; }, { passive: true });
 }
 /** Las curiosidades pasan solas cada 13 segundos, mientras se ven y nadie las toca. */
 let carousel = 0;
@@ -236,10 +238,14 @@ const F = {
       const details = { ...d }; for (const k of ['asientos', 'equipaje', 'terminal', 'notas', 'salida_alojamiento']) { if (o[k]) details[k] = o[k]; else delete details[k]; delete o[k]; }
       const row = { ...o, details, scope: e?.scope || scopeOf(o.city_id) };
       if (e?.starts && o.starts && (e.starts !== o.starts || e.ends !== o.ends)) row.previous = { starts: e.starts, ends: e.ends, source: o.source };
-      if (o.place !== e?.place) row.maps_query = o.place; await save('events', row, e);
+      if (o.place !== (e?.place ?? null)) { row.maps_query = o.place; if (e) { delete details.lat; delete details.lng; } } await save('events', row, e);
     });
   },
-  lodging(l) { form('Alojamiento', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['status', 'Estado', 'select', ['confirmado', 'alternativa', 'pendiente', 'cancelado']], ['address', 'Dirección'], ['checkin_date', 'Entrada', 'date', true], ['checkin_time', 'Hora de entrada'], ['checkout_date', 'Salida', 'date', true], ['checkout_time', 'Hora de salida'], ['instructions', 'Cómo entrar', 'area'], ['contact', 'Contacto'], ['source', 'Fuente']], l || { status: 'confirmado', city_id: here() }, o => save('lodgings', { ...o, maps_query: o.address, scope: scopeOf(o.city_id) }, l)); },
+  lodging(l) { form('Alojamiento', [['name', 'Nombre', 'text', true], ['resumen', 'Descripción breve', 'area'], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['status', 'Estado', 'select', ['confirmado', 'alternativa', 'pendiente', 'cancelado']], ['address', 'Dirección'], ['checkin_date', 'Entrada', 'date', true], ['checkin_time', 'Hora de entrada'], ['checkout_date', 'Salida', 'date', true], ['checkout_time', 'Hora de salida'], ['instructions', 'Cómo entrar', 'area'], ['contact', 'Contacto'], ['enlace', 'Publicación original (https)', 'url'], ['source', 'Fuente']], l ? { ...l, resumen: l.details?.resumen, enlace: l.details?.enlace } : { status: 'confirmado', city_id: here() }, async o => {
+    const details = { ...l?.details }; for (const k of ['resumen', 'enlace']) { if (o[k]) details[k] = o[k]; else delete details[k]; delete o[k]; }
+    if (o.address !== (l?.address ?? null)) { o.maps_query = o.address; if (l) { delete details.lat; delete details.lng; } } // otra dirección: el punto anterior ya no vale
+    await save('lodgings', { ...o, details, scope: scopeOf(o.city_id) }, l);
+  }); },
   place(p) { form(p ? 'Editar lugar' : 'Sumar un lugar', [['name', 'Nombre', 'text', true], ['city_id', 'Ciudad', 'select', cities().slice(1)], ['category', 'Tipo', 'select', ['Descubrimiento', 'Restaurante', 'Pub', 'Café', 'Monumento', 'Museo', 'Mirador', 'Paseo', 'Compras', 'Otro']], ['note', '¿Por qué interesa?', 'area'], ['address', 'Dirección'], ['source_url', 'Enlace (https)', 'url'], ['photo', 'Foto', 'photo'], ...(p ? [] : [['gps', 'Guardar mi ubicación actual', 'check']])], p || { city_id: here() || S.cities[0]?.id }, async o => { const x = await photo(o.photo); delete o.photo; if (o.gps) { const g = await locate(); o.lat = g.lat; o.lng = g.lng; } delete o.gps; if (x.path) o.photo_path = x.path; await save('places', { ...o, scope: scopeOf(o.city_id), ...(p ? {} : { created_by: me().user_id }) }, p, x); }); },
   /** Alta o edición de un recuerdo, una misión o una pinta. `first` es una foto ya elegida. */
   memory(j, first = null) {
@@ -251,7 +257,7 @@ const F = {
     });
   },
   expense(e) { form(e ? 'Editar gasto' : 'Registrar gasto', [['concept', 'Concepto', 'text', true], ['amount', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur], ['status', 'Estado', 'select', ['pagado', 'pendiente', 'estimado']], ['category', 'Categoría', 'select', ['Transporte', 'Alojamiento', 'Comida', 'Actividades', 'Compras', 'Otros']], ['city_id', 'Ciudad', 'select', cities()], ['paid_on', 'Fecha de pago', 'date'], ['due_on', 'Fecha de cobro prevista', 'date'], ['payer', 'Quién pagó'], ['usd_charged', 'USD realmente debitados', 'number'], ['refunded', 'Reintegrado (misma moneda)', 'number'], ['alternative', 'Es una alternativa: no sumar', 'check'], ['notes', 'Notas', 'area'], ['photo', 'Foto del comprobante', 'photo']], e || { currency: 'EUR', status: 'pagado', paid_on: D.localDay(), city_id: here(), category: 'Comida' }, async o => { const x = await photo(o.photo); delete o.photo; o.refunded ||= 0; if (x.path) o.photo_path = x.path; await save('expenses', { ...o, scope: e?.scope || (location.hash.includes('tramo=solo') ? 'solo' : scopeOf(o.city_id)) }, e, x); }); },
-  doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
+  doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['lodging_id', 'Alojamiento', 'select', [['', 'Ninguno'], ...S.lodgings.map(l => [l.id, l.name])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
   receipt() { form('Agregar un comprobante', [['title', 'Qué es', 'text', true], ['photo', 'Foto', 'photo'], ['city_id', 'Ciudad', 'select', cities()]], { city_id: here() }, async o => { const x = await photo(o.photo); if (!x.path) throw Error('Falta la foto.'); done(await change({ op: 'insert', table: 'documents', row: { id: uuid(), title: o.title, city_id: o.city_id, kind: 'recibo', has_prices: true, scope: 'family', path: x.path, mime: 'image/jpeg', created_by: me().user_id }, ...x })); render(true); }); },
   reminder() { form('Recordatorio', [['title', 'Título (sin códigos ni importes)', 'text', true], ['day', 'Fecha', 'date', true], ['time', 'Hora', 'time', true], ['tz', 'Zona horaria', 'select', TZ()], ['who', 'Para', 'select', [['family', 'Toda la familia'], ['money', 'Quien ve el presupuesto'], ['solo', 'Solo yo']]]], { day: today(), tz: D.HOME_TZ }, o => save('reminders', { title: o.title, scope: o.who === 'solo' ? 'solo' : 'family', money: o.who === 'money', fires_at: D.instant(o.day, o.time, o.tz).toISOString() })); },
   member(m) { form(m.display_name, [['display_name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar'], ['admin', 'Administrador']]], ['access_from', 'No puede entrar antes del', 'date']], m, async o => { await db.update('members', { user_id: m.user_id }, o); await store.sync(); render(true); }); },
@@ -279,6 +285,8 @@ async function slides() {
 const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
   back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
+  photo: async b => { (await viewer()).open(b.t, b.id, +b.n, V.admin(), () => render(true)); },
+  'add-photos': async b => { const l = await pick('image/*', true); if (!l.length) return; await (await viewer()).add(b.t, b.id, l); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
   update: checkUpdate, 'fact-pause': () => { sessionStorage.getItem('dato-pausa') ? sessionStorage.removeItem('dato-pausa') : sessionStorage.setItem('dato-pausa', '1'); showPause(); },
   vote: async b => { const m = { place_id: b.id, user_id: me().user_id }, on = S.place_votes.some(v => v.place_id === m.place_id && v.user_id === m.user_id); const p = change(on ? { op: 'delete', table: 'place_votes', match: m } : { op: 'insert', table: 'place_votes', row: m }); render(true); await p; render(true); },
@@ -380,7 +388,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && au
 // iOS retoma la app sin recargarla, así que se busca una versión nueva cada vez que vuelve a la pantalla.
 // Se aplica sola al abrir o al salir; si hay algo a medio escribir, se ofrece con un botón.
 let worker = null; const born = Date.now();
-const busy = () => $('#sheet').open || $('#stage') || document.body.classList.contains('map-open') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+const busy = () => $('#sheet').open || $('#viewer') || $('#stage') || document.body.classList.contains('map-open') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 const activate = () => worker?.waiting?.postMessage('activar');
 function newVersion() {
   if (!worker?.waiting || !navigator.serviceWorker.controller) return;
