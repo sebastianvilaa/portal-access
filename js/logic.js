@@ -88,3 +88,27 @@ export function flightView(f, now = new Date(), train = false) {
   const late = d.dep?.delay >= (train ? 3 : 15) && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
   return { label: d.unknown ? 'Demorado, sin hora' : late ? `Demorado ${d.dep.delay} min` : train && d.status === 'scheduled' ? 'En horario' : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late || d.unknown ? 'late' : '', dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > (train ? 0.5 : 3) * 36e5 };
 }
+/** Foto al azar entre las que hace más tiempo que no salen. Nunca repite la anterior y, si puede, cambia de ciudad. */
+export function choose(list, seen = [], rnd = Math.random) {
+  if (!list.length) return null;
+  const last = list.find(p => p.path === seen[0]), recent = new Set(seen.slice(0, Math.floor(list.length / 2)));
+  const pool = [p => !recent.has(p.path) && p.path !== seen[0] && p.city !== last?.city, p => !recent.has(p.path) && p.path !== seen[0], p => p.path !== seen[0], () => true].map(f => list.filter(f)).find(l => l.length);
+  return pool[Math.floor(rnd() * pool.length)];
+}
+// Las sombras de css/app.css (.cover .shade y .hero .shade): [posición, opacidad] de arriba abajo y de izquierda a derecha.
+const SHADE = { cover: [[[0, 0.8], [0.24, 0], [0.42, 0], [0.8, 0.733], [1, 1]], [[0, 0.6], [0.58, 0]]], hero: [[[0, 0.2], [0.3, 0], [0.78, 0.733], [1, 1]], [[0, 0.6], [0.65, 0]]] };
+const ramp = (s, t) => { const i = s.findIndex(([p]) => p >= t); if (i < 0) return s.at(-1)[1]; if (!i) return s[0][1]; const [a, x] = s[i - 1], [b, y] = s[i]; return x + (y - x) * (t - a) / (b - a); };
+/** Cuánto negro sumar (0 a 0,8) para que los textos claros tengan contraste 4,5:1 sobre lo más luminoso de su fondo. */
+export function legible(px, w, h, texts, kind = 'cover') {
+  const LIMIT = 0.41, INK = 17 / 255, [v, z] = SHADE[kind]; let need = 0, sum = 0;
+  for (let i = 0; i < w * h; i++) sum += 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+  for (const [x0, y0, x1, y1] of texts) {
+    const l = [];
+    for (let y = Math.max(0, Math.floor(y0 * h)); y < Math.min(h, Math.ceil(y1 * h)); y++) for (let x = Math.max(0, Math.floor(x0 * w)); x < Math.min(w, Math.ceil(x1 * w)); x++) {
+      const i = (y * w + x) * 4, g = (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255, a = 1 - (1 - ramp(v, (y + 0.5) / h)) * (1 - ramp(z, (x + 0.5) / w)), light = g * (1 - a);
+      l.push(light <= 0 ? 0 : 1 - Math.max(0, LIMIT - INK * a) / light);
+    }
+    l.sort((a, b) => a - b); need = Math.max(need, l[Math.floor(l.length * 0.95)] || 0);
+  }
+  return Math.min(0.8, Math.max(need, sum / (w * h) / 255 > 0.3 ? 0.14 : 0)); // las fotos de día se bajan un poco para conservar el clima de la portada
+}

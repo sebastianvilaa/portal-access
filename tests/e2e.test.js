@@ -281,3 +281,24 @@ test('ficha de actividad: guía primero, nuestra visita aparte, conexión con el
   await p.waitForSelector('.slides .pic.in'); await p.screenshot({ path: shots + '/ficha-guia.png', fullPage: true }); await p.click('.near a'); await p.waitForFunction(() => /DESPUÉS ·/i.test(document.querySelector('#main').innerText)); assert.match(await text(p), /DESPUÉS · MEDIODÍA\s+Mercado Central/i); assert.deepEqual(p.errs, []); await p.context().close();
   await pool.query(`update events set status='cancelado' where id=$1`, [M]);
 });
+test('portada: una por sesión, sin repetir, por destino, por permisos y sin conexión', async () => {
+  const plano = async c => { const q = await b.newPage({ viewport: { width: 640, height: 800 } }); await q.setContent(`<body style="margin:0;background:${c}">`); const d = await q.screenshot({ type: 'jpeg' }); await q.close(); return d; };
+  const fam = ['uno-a', 'uno-b', 'dos-a', 'dos-b'].map(n => `media/family/p-${n}.jpg`), solo = 'media/solo/p-tres.jpg', old = (await pool.query('select id, editorial from cities')).rows;
+  for (const n of [...fam, solo]) { blobs.set(n, { type: 'image/jpeg', data: await plano('#fff') }); await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1)`, [n]); }
+  const put = (id, l) => pool.query(`update cities set editorial = editorial || jsonb_build_object('portada', $2::jsonb) where id=$1`, [id, JSON.stringify(l.map(path => ({ path, title: 'Lugar', credit: 'Autora de prueba' })))]);
+  await put('uno', fam.slice(0, 2)); await put('dos', fam.slice(2)); await put('tres', [solo]);
+  const src = p => p.getAttribute('.cover .pic.par', 'data-src'), nueva = async p => { await p.evaluate(() => sessionStorage.removeItem('portada')); await p.reload(); await p.waitForSelector('.cover .pic.par.in'); return src(p); };
+  const p = await open('family'); await p.waitForSelector('.cover .pic.par.in'); let last = await src(p); const vistas = new Set([last]); assert.ok(fam.includes(last));
+  assert.ok(+(await p.evaluate(() => document.querySelector('.cover').style.getPropertyValue('--dim'))) > 0.5); await p.clock.runFor(1000); await p.screenshot({ path: shots + '/portada-clara.png' });
+  await go(p, '#/viaje'); await go(p, '#/inicio'); assert.equal(await src(p), last); await p.reload(); await p.waitForSelector('.cover .pic.par.in'); assert.equal(await src(p), last);
+  for (let i = 0; i < 7; i++) { const s = await nueva(p); assert.notEqual(s, last); assert.notEqual(s.includes('uno'), last.includes('uno')); vistas.add(s); last = s; } assert.equal(vistas.size, 4);
+  assert.doesNotMatch((await stored(p)).txt, /p-tres/); assert.equal(await p.evaluate(() => Object.values(sessionStorage).join().includes('media/')), false);
+  await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector('.cover .pic.par.in'); await p.context().setOffline(true); await p.evaluate(() => sessionStorage.removeItem('portada')); await p.reload(); await p.waitForSelector('.cover .pic.par.in'); assert.notEqual(await src(p), last); last = await src(p);
+  await p.context().setOffline(false); await p.waitForFunction(() => !document.body.classList.contains('off'));
+  const vis = h => p.evaluate(x => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => x }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+  await vis(true); await p.clock.fastForward(36e5); await vis(false); await p.waitForTimeout(400); assert.equal(await src(p), last); await vis(true); await p.clock.fastForward(5 * 36e5); await vis(false); await p.waitForFunction(x => { const i = document.querySelector('.cover .pic.par'); return i && i.dataset.src !== x; }, last);
+  await go(p, '#/mas/cuenta'); assert.match(await text(p), /Fotos de la portada: Lugar, Autora de prueba/); await p.click('[data-act=logout]'); await p.waitForSelector('#gate:not([hidden])'); assert.equal((await stored(p)).n, 0); assert.deepEqual(p.errs, []); await p.context().close();
+  const v = await open('family', '2040-03-06T10:00:00Z'); await v.waitForSelector('.hero.front .pic.in'); assert.match(await v.getAttribute('.hero.front .pic', 'data-src'), /p-dos/); assert.deepEqual(v.errs, []); await v.context().close();
+  const a = await open('admin'); await a.waitForSelector('.cover .pic.par.in'); const todas = new Set([await src(a)]); for (let i = 0; i < 9 && !todas.has(solo); i++) todas.add(await nueva(a)); assert.ok(todas.has(solo)); assert.deepEqual(a.errs, []); await a.context().close();
+  for (const c of old) await pool.query('update cities set editorial=$2 where id=$1', [c.id, c.editorial]); await pool.query('delete from storage.objects where name = any($1)', [[...fam, solo]]);
+});
