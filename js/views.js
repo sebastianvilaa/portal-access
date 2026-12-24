@@ -102,7 +102,7 @@ function cityView(c, day, live) {
     ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
-    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${shots(l)[0] ? pic(shots(l)[0].path) : ''}</a>`)}
+    ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${shots(l)[0] || stand(l) ? pic((shots(l)[0] || stand(l)).path) : ''}</a>`)}
     ${admin() && show === 'todo' ? S.lodgings.filter(l => l.status === 'cancelado' && l.city_id === c.id).map(l => other(l.id, 'Alojamiento cancelado')) : ''}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : story(c)}</div>`;
 }
@@ -164,13 +164,15 @@ export function eventPage(id) {
 }
 // ---------- Fichas de alojamientos y actividades ----------
 const shots = r => { const f = (r.details?.fotos || []).filter(p => p?.path), one = r.photo_path || r.details?.foto; return f.length || !one ? f : [{ path: one }]; };
-/** Encabezado con las fotos propias. Sin fotos, una actividad muestra la ciudad y lo aclara; un alojamiento, solo su nombre. */
+/** Imagen del barrio o la ciudad para un alojamiento sin fotos propias. En cuanto se carga una real, deja de usarse. */
+const stand = r => !shots(r).length && r.details?.ilustrativa?.path ? r.details.ilustrativa : null;
+/** Encabezado con las fotos propias. Sin fotos, una actividad muestra la ciudad y un alojamiento su imagen ilustrativa, siempre aclarado; sin ninguna, queda el nombre. */
 function top(r, c, kind) {
-  const l = shots(r), table = r.checkin_date ? 'lodgings' : 'events';
-  if (!l.length && table === 'lodgings') return html`<section class="plain">${kind ? html`<small>${kind}</small>` : ''}<strong class="t">${r.name}</strong></section>`;
-  return html`<section class="hero tall">${l.length ? html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${r.name || r.title}">${l.map((p, i) => html`<figure><button data-act="photo" data-t="${table}" data-id="${r.id}" data-n="${i}" aria-label="Ampliar la foto ${i + 1} de ${l.length}">${pic(p.path, '', p.title || '', p.pos)}</button></figure>`)}</div>` : cover(c)}<div class="shade"></div>
+  const l = shots(r), table = r.checkin_date ? 'lodgings' : 'events', like = table === 'lodgings' && stand(r);
+  if (!l.length && !like && table === 'lodgings') return html`<section class="plain">${kind ? html`<small>${kind}</small>` : ''}<strong class="t">${r.name}</strong></section>`;
+  return html`<section class="hero tall">${l.length ? html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${r.name || r.title}">${l.map((p, i) => html`<figure><button data-act="photo" data-t="${table}" data-id="${r.id}" data-n="${i}" aria-label="Ampliar la foto ${i + 1} de ${l.length}">${pic(p.path, '', p.title || '', p.pos)}</button></figure>`)}</div>` : like ? pic(like.path, '', '', like.pos) : cover(c)}<div class="shade"></div>
     ${l.length > 1 ? html`<div class="nth" aria-hidden="true">1 / ${l.length}</div><div class="dots" hidden>${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}
-    <div class="when"><small>${kind}</small><strong class="t">${r.name || r.title}</strong><span class="cap">${l.length ? l[0].title || '' : c ? `Foto de ${c.name}` : ''}</span></div></section>`;
+    <div class="when"><small>${kind}</small><strong class="t">${r.name || r.title}</strong><span class="cap">${l.length ? l[0].title || '' : like ? `Imagen ilustrativa${like.title ? ` · ${like.title}` : ''}` : c ? `Foto de ${c.name}` : ''}</span></div></section>`;
 }
 const block = (t, v) => v ? html`<section><h2 class="h">${t}</h2>${v}</section>` : '';
 const bullets = l => l?.length ? html`<ul class="dots-l">${l.map(x => html`<li>${x}</li>`)}</ul>` : '';
@@ -185,7 +187,7 @@ const services = l => html`<ul class="serv">${l.map(x => html`<li>${icon(SERVICE
 const papers = (l, none) => l.length ? l.map(x => html`<a class="btn ghost" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`) : admin() ? html`<p class="dim">${none}</p>` : '';
 /** Procedencia y conciliación: solo para quien administra, plegadas al final. */
 const backstage = (r, table) => admin() ? html`<details class="fold"><summary>Administración</summary><button class="btn ghost" data-act="add-photos" data-t="${table}" data-id="${r.id}">${icon('image')} Agregar fotos</button>${r.source ? html`<p class="dim">Fuente: ${r.source}</p>` : ''}${r.details?.por_completar?.length ? html`<p class="dim">Datos por completar:</p>${bullets(r.details.por_completar)}` : ''}${sync(r)}</details>` : r._local ? sync(r) : '';
-const credits = r => { const l = shots(r).filter(p => p.credit); return l.length ? html`<p class="credit">Fotos: ${l.map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''; };
+const credits = r => { const l = shots(r).filter(p => p.credit), like = stand(r); if (like?.credit) return html`<p class="credit">Imagen ilustrativa: ${like.title ? `${like.title}, ` : ''}${like.credit}</p>`; return l.length ? html`<p class="credit">Fotos: ${l.map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''; };
 const RESERVE = { confirmado: 'Reserva confirmada', alternativa: 'Alternativa', pendiente: 'Por confirmar', cancelado: 'Cancelada' };
 /** Horario tal como lo informa el alojamiento, con su ventana. Sin horario queda solo el día. */
 const hour = (t, v, day) => html`<div><small>${t}</small>${v ? html`<strong class="${v.length > 5 ? 'span' : ''}">${v}</strong>` : ''}<small>${D.weekday(day)} ${D.dayMonth(day)}</small></div>`;
