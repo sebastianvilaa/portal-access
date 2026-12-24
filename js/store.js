@@ -67,7 +67,7 @@ async function pull() {
 }
 export const paths = s => [...new Set([
   ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...[...(c.editorial?.photos || []), ...(c.editorial?.portada || [])].map(p => p?.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, r.details?.ilustrativa?.path, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.documents.map(d => d.path),
-  ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path),
+  ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path), ...s.members.map(m => m.photo_path),
 ].filter(Boolean))];
 
 // ---------- Archivos ----------

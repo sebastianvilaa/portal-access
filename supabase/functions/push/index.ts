@@ -1,4 +1,4 @@
-// La invoca pg_cron cada cinco minutos con un secreto que solo conoce la base.
+// La invoca pg_cron cada cinco minutos, y la base en el momento cuando alguien busca al grupo, con un secreto que solo conoce la base.
 import webpush from 'npm:web-push@3.6.7';
 const url = Deno.env.get('SUPABASE_URL')!, key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const rpc = async (f: string, body: unknown) => {
@@ -13,9 +13,10 @@ Deno.serve(async (req) => {
   if (!vapid.publicKey) vapid = await rpc('push_setup', { p_secret: secret, p_vapid: webpush.generateVAPIDKeys() });
   webpush.setVapidDetails('https://sebastianvilaa.github.io/portal-access/', vapid.publicKey, vapid.privateKey);
   let sent = 0, failed = 0;
-  for (const d of await rpc('push_claim', {}) ?? []) {
+  const group = (await rpc('push_claim_group', {}) ?? []).map((d: Record<string, string>) => ({ ...d, now: true }));
+  for (const d of [...group, ...await rpc('push_claim', {}) ?? []]) {
     try {
-      await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify({ title: d.title, tag: d.reminder }), { TTL: 3600 });
+      await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify({ title: d.title, body: d.body, url: d.url, tag: d.tag ?? d.reminder }), d.now ? { TTL: 1200, urgency: 'high' } : { TTL: 3600 });
       sent++;
     } catch (e) {
       failed++;

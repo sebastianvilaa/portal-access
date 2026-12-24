@@ -292,3 +292,28 @@ test('portadas de Inicio: control de ámbito, archivo y crédito, y cada uno rec
   const ve = async u => (await as(u, `select editorial->'portada'->0->>'path' p from cities where editorial ? 'portada' order by 1`)).rows.map(r => r.p); assert.deepEqual(await ve(ids.family), ['media/family/casa-1.jpg']); assert.deepEqual(await ve(ids.budget), ['media/family/casa-1.jpg']); assert.equal((await ve(ids.admin)).length, 2); assert.deepEqual(await ve(ids.outsider), []); await denied(as(null, 'select editorial from cities'));
   const now = (await pool.query(`select editorial from cities where id='uno'`)).rows[0].editorial; assert.equal(now.why, before.why); assert.equal((await run('uno', null)).ok, true); assert.equal((await run('tres', null)).ok, true); assert.deepEqual((await pool.query(`select editorial from cities where id='uno'`)).rows[0].editorial, before);
 });
+test('foto de perfil: cada uno solo la suya, y la ve solo quien tiene acceso', async () => {
+  const own = `photos/${ids.family}/perfil-1.jpg`, set = (u, p) => as(u, 'select my_photo($1)', [p], { keep: true }), sees = async u => (await as(u, 'select 1 from storage.objects where name=$1', [own])).rowCount;
+  await as(ids.family, `insert into storage.objects(bucket_id,name) values('trip',$1)`, [own], { keep: true }); assert.equal(await sees(ids.budget), 0); // recién subida no la ve nadie más
+  await assert.rejects(set(ids.budget, own)); await assert.rejects(set(ids.family, `photos/${ids.family}/no-existe.jpg`), /no se subió/); await assert.rejects(set(ids.family, 'docs/a.pdf'));
+  await set(ids.family, own); assert.equal(await sees(ids.budget), 1); for (const u of [ids.later, ids.outsider, null]) assert.equal(await sees(u), 0);
+  await denied(as(ids.budget, `update members set photo_path=null where user_id='${ids.family}'`)); await denied(as(ids.admin, `update members set photo_path=null where user_id='${ids.family}'`)); await denied(set(ids.later, null)); await denied(set(null, null));
+  assert.equal((await as(ids.budget, 'delete from storage.objects where name=$1', [own])).rowCount, 0); await set(ids.family, null); assert.equal(await sees(ids.budget), 0); await pool.query('delete from storage.objects where name=$1', [own]);
+});
+test('ubicación del grupo: puntual, solo para personas con acceso, vence y no deja historial', async () => {
+  const call = async (u, f, ...a) => (await as(u, `select ${f}(${a.map((_, i) => '$' + (i + 1))}) v`, a, { keep: true })).rows[0].v, of = (l, u) => l.find(p => p.user_id === u);
+  for (const u of [ids.later, ids.outsider, null]) { await denied(call(u, 'meet_state')); await denied(call(u, 'meet_share', 1, 2, 3)); await denied(call(u, 'meet_seek')); await denied(call(u, 'meet_stop', 'ubicacion')); }
+  for (const u of Object.values(ids)) { await denied(as(u, 'select * from private.meets')); await denied(as(u, 'select * from push_claim_group()')); }
+  let l = await call(ids.budget, 'meet_state'); assert.deepEqual(l.map(p => p.user_id).sort(), [ids.admin, ids.budget, ids.family]); // quien todavía no tiene acceso no figura
+  await pool.query(`insert into push_subscriptions(user_id,endpoint,p256dh,auth) values($1,'https://a','k','a'),($2,'https://b','k','a'),($3,'https://c','k','a')`, [ids.admin, ids.budget, ids.later]);
+  const sent = async () => (await pool.query('select * from push_claim_group()')).rows;
+  await call(ids.budget, 'meet_seek'); let out = await sent(); assert.deepEqual(out.map(x => [x.endpoint, x.title, x.url]), [['https://a', 'Bea los está buscando', './#/grupo']]); assert.deepEqual(await sent(), []); // ni a quien busca ni a quien no tiene acceso, una sola vez
+  await assert.rejects(call(ids.budget, 'meet_seek'), /ya salió/); assert.ok(of(await call(ids.family, 'meet_state'), ids.budget).seeking_until);
+  l = await call(ids.admin, 'meet_share', 51.5, -0.12, 10); assert.equal(of(l, ids.admin).lat, 51.5); out = await sent(); assert.deepEqual(out.map(x => [x.endpoint, x.title]), [['https://b', 'Admin compartió dónde está']]); assert.doesNotMatch(JSON.stringify(out), /51\.5|-0\.12/);
+  await call(ids.admin, 'meet_share', 51.6, -0.13, 10); assert.deepEqual(await sent(), []); const rows = await pool.query('select lat from private.meets where user_id=$1', [ids.admin]); assert.deepEqual(rows.rows, [{ lat: 51.6 }]); // se pisa y no repite el aviso
+  await assert.rejects(call(ids.admin, 'meet_share', 200, 0, 1));
+  await pool.query(`update private.meets set shared_until=now()-interval '1 second', seeking_until=now()-interval '1 second'`); l = await call(ids.family, 'meet_state'); assert.equal(of(l, ids.admin).lat, null); assert.equal(of(l, ids.budget).seeking_until, null); assert.equal((await pool.query('select count(*)::int n from private.meets where lat is not null or shared_at is not null')).rows[0].n, 0);
+  await call(ids.admin, 'meet_share', 51.6, -0.13, 10); l = await call(ids.admin, 'meet_stop', 'ubicacion'); assert.equal(of(l, ids.admin).lat, null);
+  await call(ids.family, 'meet_share', 1, 1, 1); await pool.query('update members set active=false where user_id=$1', [ids.family]); await denied(call(ids.family, 'meet_state')); assert.equal(of(await call(ids.admin, 'meet_state'), ids.family), undefined); await pool.query('update members set active=true where user_id=$1', [ids.family]);
+  await pool.query('delete from private.meets'); await pool.query('delete from push_subscriptions');
+});

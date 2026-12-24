@@ -266,3 +266,11 @@ aside.fact p{margin-top:4px}
 .echado:not(.dos) .when .t{font-size:min(2.625rem,6*var(--vw))}.echado:not(.dos) .when strong:not(.t){font-size:min(4.250rem,8*var(--vw))}.echado .top h1{font-size:min(2.875rem,6.500*var(--vw))}.echado #gate h1{font-size:min(5.500rem,9*var(--vw))}
 .dos main:has(>:is(.hero,.cover)){--col:calc((100vw - var(--rail) - var(--r))*.57)}.dos main:has(>.hero) .top h1{font-size:min(2.875rem,(var(--col) - 138px)/5.700/var(--z))}.dos main:has(>.hero) .top:has(.user) h1{font-size:min(2.875rem,(var(--col) - 138px)/6.200/var(--z))}.dos main>.first strong{font-size:min(3.500rem,(var(--col) - 116px)/5.200/var(--z))}
 .dos .count strong{font-size:min(9rem,40dvh,(var(--ancho) - 78px)/1.550)}
+
+/* Personas y encuentro del grupo */
+.avatar{position:relative;overflow:hidden;flex:none}.avatar .pic{position:absolute;inset:0;width:100%;height:100%}.user>a{text-decoration:none}.avatar.big{width:112px;height:112px;font-size:min(2.250rem,45px/var(--z));background:#3a3d42}
+.me{display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px}.me .row{flex:1 1 10rem}
+.member summary{display:flex;align-items:center;gap:14px;list-style:none}.member summary::-webkit-details-marker{display:none}.member summary>span:last-child{flex:1;min-width:0}.member .avatar{font:500 1rem Barlow,sans-serif;background:#3a3d42}
+.people .avatar{margin-bottom:6px}
+.crop{width:min(100%,320px);height:auto;aspect-ratio:1;border-radius:50%;justify-self:center;touch-action:none;cursor:grab;background:#000}.sheet-body input[type=range]{padding:0;border:0;background:none;accent-color:var(--lime)}
+.seek-box:empty{display:none}.seek-box{padding:14px var(--side)}.go{display:flex;align-items:center;gap:6px;font-style:normal;font-weight:600;color:var(--lime)}.line>.avatar{flex:none;background:#3a3d42}
