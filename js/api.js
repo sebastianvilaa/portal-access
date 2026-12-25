@@ -12,20 +12,24 @@ export const auth = {
 };
 function save(s) { session = { ...s, expires_at: s.expires_at || Math.floor(Date.now() / 1000) + (s.expires_in || 3600) }; try { localStorage.setItem(SK, JSON.stringify(session)); } catch { /* modo privado */ } }
 function drop() { session = null; try { localStorage.removeItem(SK); } catch { /* sin almacenamiento */ } }
+/** Con señal muy mala un pedido puede quedar colgado sin fallar: pasado el límite cuenta como falta de conexión. */
+const LIMIT = 25e3, FILE_LIMIT = 12e4;
 async function raw(path, { method = 'GET', body, token, headers = {}, blob = false } = {}) {
   const h = { apikey: KEY, ...headers }; if (token) h.Authorization = 'Bearer ' + token;
   const isFile = body instanceof Blob; if (body !== undefined && !isFile) h['Content-Type'] = 'application/json';
-  let r;
-  try { r = await fetch(BASE + path, { method, headers: h, body: body === undefined ? undefined : isFile ? body : JSON.stringify(body), cache: 'no-store', referrerPolicy: 'no-referrer' }); }
-  catch { throw new Offline(); }
-  if (!r.ok) { let e = {}; try { e = await r.json(); } catch { /* sin cuerpo */ } throw new ApiError(r.status, e.code || e.error_code || e.error, e.message || e.msg); }
-  if (blob) return r.blob();
-  const t = await r.text(); return t ? JSON.parse(t) : null;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), blob || isFile ? FILE_LIMIT : LIMIT); let r;
+  try {
+    r = await fetch(BASE + path, { method, headers: h, body: body === undefined ? undefined : isFile ? body : JSON.stringify(body), cache: 'no-store', referrerPolicy: 'no-referrer', signal: stop.signal });
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch { /* sin cuerpo */ } throw new ApiError(r.status, e.code || e.error_code || e.error, e.message || e.msg); }
+    if (blob) return await r.blob();
+    const t = await r.text(); return t ? JSON.parse(t) : null;
+  } catch (e) { if (e instanceof ApiError || e instanceof SyntaxError) throw e; throw new Offline(); } // también si se corta a mitad de la respuesta
+  finally { clearTimeout(timer); }
 }
 /** Renueva una sola vez aunque haya varios pedidos. Solo un rechazo real cierra la sesión; la falta de red, no. */
 function refresh() {
   return refreshing ||= raw('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: session?.refresh_token } })
-    .then(save).catch(e => { if (e instanceof ApiError && [400, 401, 403].includes(e.status)) { drop(); onExpire(); } throw e; })
+    .then(save).catch(e => { if (e instanceof ApiError && [400, 401, 403].includes(e.status)) { drop(); onExpire(); throw new ApiError(401, 'expired', 'Tu sesión venció.'); } throw e; }) // 401: lo que se estaba enviando no fue rechazado, queda pendiente
     .finally(() => { refreshing = null; });
 }
 export async function call(path, opt = {}) {

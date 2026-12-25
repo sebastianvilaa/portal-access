@@ -22,6 +22,16 @@ export async function wipe() {
   urls.clear(); S = blank();
   for (const s of ['kv', 'blobs', 'outbox']) await tx(s, 'readwrite', o => o.clear());
 }
+/** La sesión venció sola: se borra todo lo del viaje, salvo lo que esta persona hizo y todavía no se envió. */
+export async function lock() {
+  const mine = await tx('outbox', 'readonly', s => s.getAll()), keep = new Set(mine.filter(o => o.path).map(o => `${o.uid}:${o.path}`));
+  era++; for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); S = blank();
+  await tx('kv', 'readwrite', o => o.clear());
+  for (const key of await tx('blobs', 'readonly', s => s.getAllKeys())) if (!keep.has(key)) await tx('blobs', 'readwrite', s => s.delete(key));
+  return mine.length;
+}
+/** Al volver a entrar: si es la misma persona, lo pendiente se envía; si es otra, no queda nada de la anterior. */
+export async function claim() { if ((await tx('outbox', 'readonly', s => s.getAll())).some(o => o.uid !== auth.user?.id)) await wipe(); }
 const TABLES = {
   settings: 'select=data', cities: 'select=*&order=position', lodgings: 'select=*&order=checkin_date', events: 'select=*&order=day,starts',
   guides: 'select=*&order=position', documents: 'select=*&order=title', places: 'select=*&order=name', place_votes: 'select=*',
@@ -96,38 +106,55 @@ function apply(o) {
   const l = S[o.table]; if (!l) return;
   const i = l.findIndex(r => same(o.table, r, o.match || o.row));
   if (o.op === 'insert' && i < 0) l.push({ ...o.row, _local: true });
-  if (o.op === 'update' && i >= 0) l[i] = { ...l[i], ...o.patch, _local: true };
+  if (o.op === 'update' && i >= 0) l[i] = { ...l[i], ...o.patch, _local: true, ...(o.version && { version: o.version + 1 }) }; // así un segundo cambio seguido no choca con el primero
   if (o.op === 'delete' && i >= 0) l.splice(i, 1);
 }
 /** Anota el cambio en el teléfono. */
 async function note(o) {
-  if (o.blob) { await tx('blobs', 'readwrite', s => s.put(o.blob, k(o.path))); }
   const rec = { ...o, uid: auth.user.id, at: new Date().toISOString() }; delete rec.blob;
-  await tx('outbox', 'readwrite', s => s.add(rec)); apply(rec); await kv.set('snap', S);
+  // La foto y su registro se guardan juntos: una sincronización en curso no puede borrar una foto que todavía no figura en la cola.
+  const n = await new Promise((ok, no) => { open().then(d => { const t = d.transaction(['blobs', 'outbox'], 'readwrite'); if (o.blob) t.objectStore('blobs').put(o.blob, k(o.path)); const r = t.objectStore('outbox').add(rec); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }).catch(no); });
+  apply(rec); await kv.set('snap', S); return n;
 }
-/** Registra el cambio y espera a que la base lo reciba. Devuelve false si quedó en el teléfono por falta de conexión. */
+/** Registra el cambio y espera a que la base lo reciba. Devuelve false si quedó en el teléfono por falta de conexión y
+ *  'conflicto' si otra persona lo cambió antes. Si la base lo rechaza, lo saca de la cola y avisa el motivo. */
 export async function change(o) {
-  await note(o);
-  try { await sync(); return true; } catch (e) { if (e instanceof Offline) return false; throw e; }
+  const n = await note(o);
+  try { await sync(); } catch (e) { if (e instanceof Offline || (e instanceof ApiError && (e.status === 429 || e.status >= 500))) return false; throw e; }
+  const mine = (await queued()).find(x => x.n === n); if (!mine?.error) return true;
+  if (mine.error === 'conflicto') return 'conflicto';
+  await discard(n); await sync().catch(() => {}); throw new Error(mine.error);
 }
 /** Registra el cambio y sigue: la base se entera en segundo plano. Para los botones que tienen que responder al instante. */
-export async function quick(o, settled = () => {}) {
-  await note(o); const before = shape();
-  sync().then(() => { if (shape() !== before) settled(); }, () => {});
+export async function quick(o, settled = () => {}, failed = () => {}) {
+  const n = await note(o), before = shape();
+  sync().then(async () => { if (shape() !== before) settled(); if ((await queued()).some(x => x.n === n && x.error)) failed(); }, () => {});
 }
-const shape = () => JSON.stringify(S, (key, v) => ['at', '_local', 'version', 'updated_at', 'created_at'].includes(key) ? undefined : v);
+const MINOR = ['at', '_local', 'version', 'updated_at', 'created_at'];
+/** Resumen de lo cargado, para saber si algo cambió. Con `all` cuenta también lo que no altera el contenido. */
+export const shape = all => JSON.stringify(S, (key, v) => (all ? key === 'at' : MINOR.includes(key)) ? undefined : v);
+/** Se cortó la conexión justo después de guardar: la base ya tiene el cambio y no es un conflicto. */
+const flat = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().filter(x => v[x] != null).map(x => [x, flat(v[x])])) : Array.isArray(v) ? v.map(flat) : v ?? null;
+const equal = (a, b) => JSON.stringify(flat(a)) === JSON.stringify(flat(b)) || (typeof a === 'string' && typeof b === 'string' && /^\d{4}-\d\d-\d\dT/.test(a) && +new Date(a) === +new Date(b));
+async function arrived(o) {
+  if (!o.version || !o.match.id) return false;
+  const [r] = await db.list(o.table, `select=*&id=eq.${encodeURIComponent(o.match.id)}`); return !!r && r.version === o.version + 1 && Object.keys(o.patch).every(x => equal(o.patch[x], r[x]));
+}
 let flushing = null;
 export const flush = () => flushing ||= run().finally(() => { flushing = null; });
 async function run() {
   for (const o of await queued()) {
     if (o.error) continue; // espera una decisión de la persona
     try {
-      if (o.path) await files.put(o.path, await tx('blobs', 'readonly', s => s.get(k(o.path))));
+      if (o.path) {
+        const b = await tx('blobs', 'readonly', s => s.get(k(o.path)));
+        if (b) await files.put(o.path, b); else { await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'El teléfono borró esta foto antes de enviarla.' })); continue; } // no frena lo demás
+      }
       if (o.op === 'insert') await db.insert(o.table, o.row);
       if (o.op === 'delete') await db.remove(o.table, o.match);
       if (o.op === 'update') {
         const r = await db.update(o.table, o.version ? { ...o.match, version: o.version } : o.match, o.patch);
-        if (!r?.length) { await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'conflicto' })); continue; }
+        if (!r?.length && !await arrived(o)) { await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'conflicto' })); continue; }
       }
       await tx('outbox', 'readwrite', s => s.delete(o.n));
     } catch (e) {

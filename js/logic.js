@@ -6,11 +6,14 @@ export function phase(settings, cities, now = new Date(), forcedDay = null) {
   if (!start || !last) return { name: 'vacio' };
   const home = forcedDay || localDay(settings.home_tz || HOME_TZ, now);
   if (home < start) return { name: 'antes', days: daysBetween(home, start), start };
-  const today = forcedDay || localDay(last.tz, now);
-  if (today > (settings.end && settings.end > last.departs ? settings.end : last.departs)) return { name: 'despues', start };
-  let current = null, day = home;
-  for (const c of cities) { const d = forcedDay || localDay(c.tz, now); if (c.arrives <= d) { current = c; day = d; } }
-  return { name: 'durante', city: current, day: current ? day : home, start };
+  const today = forcedDay || localDay(last.tz, now), end = settings.end && settings.end > last.departs ? settings.end : last.departs;
+  // El viaje termina cuando el último día pasó también en casa: la vuelta se vuela con el reloj de allá ya en el día siguiente.
+  if (today > end && home > end) return { name: 'despues', start };
+  // Se cambia de ciudad cuando el día de llegada empezó también en el lugar de donde se viene. Si no, a la noche de la salida
+  // la pantalla ya mostraría el día siguiente del destino, sin el vuelo que falta tomar.
+  let current = null, day = home, from = home;
+  for (const c of cities) { const d = forcedDay || localDay(c.tz, now); if (c.arrives > d || c.arrives > from) break; current = c; day = d; from = d; }
+  return { name: 'durante', city: current, day: current && day > end ? end : day, start };
 }
 export const cityDays = c => daysBetween(c.arrives, c.departs) + 1;
 const partOrder = { 'Mañana': '08:59', 'Mediodía': '12:59', 'Tarde': '15:59', 'Noche': '20:59' };
@@ -19,6 +22,12 @@ export const byTime = (a, b) => sortKey(a).localeCompare(sortKey(b));
 export function nextEvent(events, now = new Date()) {
   return events.filter(e => e.starts && !['cancelado', 'libre'].includes(e.status))
     .map(e => ({ e, at: instant(e.day, e.starts, e.tz) })).filter(x => x.at > now).sort((a, b) => a.at - b.at)[0] || null;
+}
+/** De los planes de un día, el que está en curso o el próximo. Si ya pasaron todos, el último. */
+export function current(list, now = new Date()) {
+  const l = list.filter(e => !['cancelado', 'libre'].includes(e.status));
+  const until = e => e.ends ? instant(e.end_day || e.day, e.ends, e.end_tz || e.tz) : e.starts ? new Date(+instant(e.day, e.starts, e.tz) + 36e5) : instant(e.day, { 'Mañana': '12:00', 'Mediodía': '15:00', 'Tarde': '20:00' }[e.part] || '23:59', e.tz);
+  return l.find(e => until(e) > now) || l.at(-1) || null;
 }
 export function km(a, b) {
   const r = Math.PI / 180, x = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lng - a.lng) * r / 2) ** 2;

@@ -11,13 +11,13 @@ import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
 const main = $('#main'), gate = $('#gate'); fit.start();
-let rates = null, offline = { total: 0, have: 0 }, redraw = 0;
+let rates = null, offline = { total: 0, have: 0 }, redraw = 0, moment = '';
 
 // ---------- Navegación ----------
 const route = () => { const [p, q] = (location.hash.slice(2) || 'inicio').split('?'); return { p: p.split('/').map(decodeURIComponent), q: new URLSearchParams(q) }; };
 async function render(keep = false) {
   if (!auth.user || (!me() && !S.legacy)) return;
-  const { p: [a, b], q } = route(), y = keep ? scrollY : 0, turn = ++redraw; let v;
+  const { p: [a, b], q } = route(), y = keep ? scrollY : 0, turn = ++redraw; let v; moment = V.moment();
   if (S.legacy) v = V.legacy(b);
   else if (a === 'viaje') v = V.trip(q);
   else if (a === 'ciudad') v = V.cityPage(b);
@@ -46,6 +46,17 @@ async function render(keep = false) {
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
+/** Vuelve a dibujar en segundo plano, salvo que haya una hoja abierta o algo a medio escribir. */
+const typing = () => { const e = document.activeElement; return main.contains(e) && e.matches('input:not([type=checkbox]),textarea') && !!e.value; };
+const paint = () => { if (!$('#sheet').open && !$('#stage') && !typing()) render(true); };
+/** Con la app a la vista o recién retomada, también sin conexión: el día, el próximo plan y la cuenta regresiva no quedan viejos. */
+function tick() {
+  if (document.hidden || !auth.user || !gate.hidden || S.legacy) return;
+  if (V.moment() !== moment) paint();
+  const e = $('[data-soon]', main); if (e) $('span', e).textContent = D.duration(Date.now(), new Date(e.dataset.soon)) || 'instantes';
+  const n = V.now(); if ((n.name === 'durante' || n.days <= 1) && !document.body.classList.contains('off') && Date.now() - new Date(S.at || 0) > 3e5) refresh();
+}
+setInterval(tick, 3e4);
 async function moreView(b, q) {
   if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
   if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
@@ -213,9 +224,18 @@ async function pushPanel() {
 }
 async function pushOn() {
   if (await Notification.requestPermission() !== 'granted') return toast('El permiso quedó desactivado. Se cambia en Ajustes del teléfono.');
+  await register(await subscribe()); prefs.set({ push: true }); toast('Notificaciones activadas.'); render(true);
+}
+async function subscribe() {
   const k = Uint8Array.from(atob(settings().vapid.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-  const s = (await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k })).toJSON();
-  await db.insert('push_subscriptions', { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }); toast('Notificaciones activadas.'); render(true);
+  return (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k });
+}
+const register = x => { const s = x.toJSON(); return db.insert('push_subscriptions', { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }); };
+/** El teléfono puede renovar o perder la suscripción sin avisar. Una vez por apertura se confirma que la base tenga la vigente. */
+let kept = false;
+async function keepPush() {
+  const on = prefs.get().push; if (kept || on === false || !V.has('push') || !settings().vapid || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'granted') return; kept = true;
+  try { const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() || (on && await subscribe()); if (s) { await register(s); if (!on) prefs.set({ push: true }); } } catch (e) { kept = false; throw e; }
 }
 async function pushOff() {
   const s = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription(); if (!s) return;
@@ -226,10 +246,11 @@ async function pushOff() {
 const cities = () => [['', 'Sin ciudad'], ...S.cities.map(c => [c.id, c.name])], scopeOf = id => V.city(id)?.scope || 'family', cur = ['EUR', 'GBP', 'CHF', 'USD', 'ARS'];
 const today = () => { const p = V.now(); return p.day || D.localDay(); }, here = () => V.now().city?.id || '';
 const ST = ['confirmado', 'planificado', 'opcional', 'libre', 'pendiente', 'cancelado'], TZ = () => [...new Set([D.HOME_TZ, ...S.cities.map(c => c.tz)])];
-const done = ok => toast(ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
+const REVIEW = 'Elegí qué versión queda en Más › Viaje sin conexión.';
+const done = ok => toast(ok === 'conflicto' ? `Otra persona cambió esto antes. ${REVIEW}` : ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
 async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true); }
 async function photo(f) { if (!f) return {}; const path = `photos/${me().user_id}/${uuid()}.jpg`; return { path, blob: await shrink(f) }; }
-const quick = async o => { await store.quick(o, () => { if (!$('#sheet').open && !$('#stage')) render(true); }); render(true); };
+const quick = async o => { await store.quick(o, paint, () => toast('Un cambio no se pudo enviar. Revisalo en Más › Viaje sin conexión.')); render(true); };
 /** Ciudad donde estaba la familia ese día. En un día de traslado gana la de llegada. */
 const cityOn = day => S.cities.filter(c => c.arrives <= day && c.departs >= day).at(-1)?.id || '';
 const entry = (kind, more = {}) => ({ id: uuid(), kind, day: today(), city_id: here() || null, scope: scopeOf(more.city_id ?? here()), user_id: me().user_id, created_at: new Date().toISOString(), ...more });
@@ -375,7 +396,7 @@ const A = {
   'my-photo': async () => { const [f] = await pick('image/*'); if (f && await (await import('./perfil.js')).change(f)) { render(true); toast('Tu foto ya está.'); } },
   'my-photo-off': async () => { if (!await ask('¿Quitar tu foto?', 'Vuelven a aparecer tus iniciales.', 'Quitar')) return; await (await import('./perfil.js')).drop(); render(true); toast('Foto quitada.'); },
   'meet-share': async () => { await G.share(); render(true); }, 'meet-seek': async () => { await G.seek(); render(true); }, 'meet-stop': async b => { await G.stop(b.v); render(true); },
-  'push-on': pushOn, 'push-off': async () => { await pushOff(); render(true); },
+  'push-on': pushOn, 'push-off': async () => { prefs.set({ push: false }); await pushOff(); render(true); },
   logout: async () => { const q = await store.queued(); if (q.length && !await ask('Hay cambios sin enviar', `Si salís ahora se pierden ${q.length} cambios guardados en este teléfono.`, 'Salir igual')) return; await leave(); },
 };
 let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote', 'task-done', 'task-open'];
@@ -410,21 +431,23 @@ const keepDownloaded = () => fetching ||= (async () => {
   if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
 })().catch(() => {}).finally(() => { fetching = null; });
 async function refresh(first) {
-  try { await store.sync(); await opening; document.body.classList.remove('off'); if (gate.hidden) { if (!$('#sheet').open && !$('#stage')) render(true); } else enter(); keepDownloaded(); }
+  const before = store.shape(true), off = document.body.classList.contains('off');
+  // Solo se redibuja si algo cambió: así no se cierran secciones ni se pierde el lugar cada vez que se vuelve a la app.
+  try { await store.sync(); await opening; document.body.classList.remove('off'); if (!gate.hidden) enter(); else if (off || store.shape(true) !== before || location.hash === '#/mas/offline') paint(); keepDownloaded(); keepPush().catch(() => {}); }
   catch (e) {
     if (e instanceof store.NoAccess) return leave(denied);
-    if (!auth.user) return gateOn('Tu sesión venció. Ingresá de nuevo.');
+    if (!auth.user) return; // la sesión venció: ya se muestra el ingreso
     document.body.classList.add('off'); if (first && gate.hidden === false) gateOn(e instanceof Offline ? 'Sin conexión y sin una copia guardada en este teléfono.' : 'No se pudo cargar. Probá de nuevo.');
   }
 }
-auth.onExpire(async () => { await store.wipe(); gateOn('Tu sesión venció. Ingresá de nuevo.'); });
+auth.onExpire(async () => { const n = await store.lock(); gateOn(`Tu sesión venció. Ingresá de nuevo.${n ? ' Lo que no se llegó a enviar sigue guardado en este teléfono.' : ''}`); });
 $('#form').onsubmit = async e => {
   e.preventDefault(); const go = $('#go'), pw = $('#pw').value; go.disabled = true; $('#pw').value = ''; $('#status').textContent = 'Verificando…';
-  try { await store.wipe(); await auth.login($('#email').value.trim(), pw); await store.sync(); enter(); }
+  try { await auth.login($('#email').value.trim(), pw); await store.claim(); await store.sync(); enter(); keepPush().catch(() => {}); }
   catch (x) { if (auth.user) await auth.logout(); gateOn(x instanceof store.NoAccess ? denied : x instanceof Offline ? 'No hay conexión.' : x instanceof ApiError && x.status < 500 ? 'No se pudo ingresar. Verificá tus datos.' : 'El servicio no responde. Probá más tarde.'); } finally { go.disabled = false; }
 };
 addEventListener('online', () => refresh()); addEventListener('offline', () => document.body.classList.add('off'));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.user && gate.hidden && Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden || !auth.user || !gate.hidden) return; tick(); if (Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) portada.pause(); else if (portada.rested() && auth.user && gate.hidden) newCover(true).then(() => { if (['', 'inicio'].includes(route().p[0] || '') && !$('#sheet').open && !$('#stage')) render(true); }); });
 
