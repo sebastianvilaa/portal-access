@@ -4,6 +4,7 @@ Aplicación web privada, instalable y con uso sin conexión. Este repositorio es
 
 - `index.html`, `js/`, `css/`: aplicación, sin compilación ni dependencias remotas.
 - `supabase/migrations/`: esquema y permisos por rol (RLS).
+- `scripts/respaldo.mjs`: baja, verifica y restaura un respaldo. No contiene datos ni claves.
 - `tests/`: Postgres descartable con la migración real, pruebas de permisos y de extremo a extremo.
 
 ```

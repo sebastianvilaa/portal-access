@@ -14,10 +14,10 @@ function save(s) { session = { ...s, expires_at: s.expires_at || Math.floor(Date
 function drop() { session = null; try { localStorage.removeItem(SK); } catch { /* sin almacenamiento */ } }
 /** Con señal muy mala un pedido puede quedar colgado sin fallar: pasado el límite cuenta como falta de conexión. */
 const LIMIT = 25e3, FILE_LIMIT = 12e4;
-async function raw(path, { method = 'GET', body, token, headers = {}, blob = false } = {}) {
+async function raw(path, { method = 'GET', body, token, headers = {}, blob = false, slow = false } = {}) {
   const h = { apikey: KEY, ...headers }; if (token) h.Authorization = 'Bearer ' + token;
   const isFile = body instanceof Blob; if (body !== undefined && !isFile) h['Content-Type'] = 'application/json';
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), blob || isFile ? FILE_LIMIT : LIMIT); let r;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), blob || isFile || slow ? FILE_LIMIT : LIMIT); let r;
   try {
     r = await fetch(BASE + path, { method, headers: h, body: body === undefined ? undefined : isFile ? body : JSON.stringify(body), cache: 'no-store', referrerPolicy: 'no-referrer', signal: stop.signal });
     if (!r.ok) { let e = {}; try { e = await r.json(); } catch { /* sin cuerpo */ } throw new ApiError(r.status, e.code || e.error_code || e.error, e.message || e.msg); }

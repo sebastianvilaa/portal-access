@@ -417,3 +417,20 @@ test('notificaciones: si la base perdió la suscripción del teléfono, se repon
   await go(p, '#/mas/avisos'); await p.click('[data-act=push-off]'); await p.waitForTimeout(500); assert.equal(await n(), 0); await p.reload(); await p.waitForSelector('#main .pad'); await p.waitForTimeout(800); assert.equal(await n(), 0);
   await pool.query(`update settings set data = data - 'vapid'`); await pool.query(`update settings set data = jsonb_set(data, '{flags}', (data->'flags') - 'push')`); await p.context().close();
 });
+
+test('respaldo: conectar, ver el estado y respaldar desde Laboratorio', async () => {
+  const p = await open('admin'), sent = []; let left = 2;
+  await p.route('**/functions/v1/respaldo', async r => {
+    const b = r.request().postDataJSON(); sent.push(b); if (b.accion === 'conectar') return r.fulfill({ json: b.app_key === 'abcdefghij12345' ? { url: 'https://www.dropbox.com/oauth2/authorize?x=1' } : { error: 'Esa App key no parece correcta.' } });
+    if (b.accion === 'codigo') { await pool.query(`update private.respaldo_config set refresh_token='rt', cuenta='Admin', conectado_en=now()`); return r.fulfill({ json: { ok: true } }); }
+    if (left--) return r.fulfill({ json: { sigue: left + 1 } }); await pool.query(`update private.respaldo_config set ultimo_ok=now(), resumen='{"filas":321,"archivos":45,"bytes":5000000}'`); r.fulfill({ json: { ok: true } });
+  });
+  await p.waitForSelector('.count'); await go(p, '#/mas/admin'); assert.match(await text(p), /RESPALDO\s+Todavía sin conectar/); await p.click('[data-act=backup-connect]');
+  await p.fill('[name=app_key]', 'mala'); await p.click('#sheet .form > .btn'); await p.waitForFunction(() => /no parece correcta/.test(document.querySelector('#sheet .err').textContent));
+  await p.fill('[name=app_key]', 'abcdefghij12345'); await p.click('#sheet .form > .btn'); await p.clock.runFor(100); await p.waitForSelector('[name=codigo]'); assert.match(await p.getAttribute('#sheet a.btn', 'href'), /^https:\/\/www\.dropbox\.com/); await p.screenshot({ path: shots + '/respaldo-codigo.png' });
+  await p.fill('[name=codigo]', 'abc'); await p.click('#sheet .form > .btn'); await p.waitForFunction(() => /Copiando por primera vez/.test(document.querySelector('#main').innerText));
+  await p.click('[data-act=backup-now]'); await p.waitForFunction(() => /321 registros y 45 archivos \(5 MB\)/.test(document.querySelector('#main').innerText)); assert.equal(sent.filter(x => x.accion === 'ahora').length, 3);
+  await p.locator('[data-act=backup-now]').scrollIntoViewIfNeeded(); await p.screenshot({ path: shots + '/respaldo.png' });
+  await pool.query(`update private.respaldo_config set error='Dropbox está lleno.'`); await go(p, '#/mas'); await go(p, '#/mas/admin'); assert.match(await text(p), /Dropbox está lleno\.[\s\S]*Último completo[\s\S]*Volver a conectar/); assert.deepEqual(p.errs, []); await p.context().close();
+  const f = await open('family'); await f.waitForSelector('.count'); await go(f, '#/mas/admin'); assert.doesNotMatch(await text(f), /RESPALDO/); await f.context().close();
+});

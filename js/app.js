@@ -65,7 +65,7 @@ async function moreView(b, q) {
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
-  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []));
+  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null));
   if (b === 'escena') return stagePage(route().p[2]);
   offline = await store.offlineState();
   return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
@@ -271,6 +271,8 @@ const ROLES = [['family', 'Familia, sin importes'], ['budget', 'Familia y presup
 async function accounts(body) { const r = await call('/functions/v1/cuentas', { method: 'POST', body }); if (r.error) throw new Error(r.error); }
 /** Clave fácil de dictar y difícil de adivinar: tres grupos de letras y números que no se confunden entre sí. */
 const easyKey = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint32Array(12)); return [...r].map((n, i) => (i && i % 4 === 0 ? '-' : '') + a[n % a.length]).join(''); };
+/** El primer respaldo se hace por partes: cada vuelta copia lo que entra y la siguiente sigue. */
+async function backup(body) { const r = await call('/functions/v1/respaldo', { method: 'POST', body, slow: true }); if (r.error) throw new Error(r.error); return r; }
 const copyKey = (mail, key) => ({ label: 'Copiar datos', run: () => navigator.clipboard.writeText([location.origin + location.pathname, mail, key].filter(Boolean).join('\n')).then(() => toast('Copiado.'), () => toast('No se pudo copiar.')) });
 const F = {
   event(e) {
@@ -326,6 +328,12 @@ const F = {
     }, html`<p class="dim">No se envía ningún correo. Anotá la clave: después no se puede volver a ver, solo cambiar.</p>`); $('#f-clave').autocomplete = 'off';
   },
   newKey(m) { form(`Clave de ${m.display_name}`, [['clave', 'Clave nueva', 'text', true]], { clave: easyKey() }, async o => { await accounts({ accion: 'clave', persona: m.user_id, ...o }); toast('Clave cambiada.', copyKey(null, o.clave)); }, html`<p class="dim">La anterior deja de servir para entrar. No se envía ningún correo.</p>`); $('#f-clave').autocomplete = 'off'; },
+  backup() {
+    form('Conectar Dropbox', [['app_key', 'App key de la app de Dropbox', 'text', true]], {}, async o => {
+      const { url } = await backup({ accion: 'conectar', ...o });
+      setTimeout(() => { form('Conectar Dropbox', [['codigo', 'Código que muestra Dropbox', 'text', true]], {}, async x => { await backup({ accion: 'codigo', ...x }); render(true); toast('Conectado. El primer respaldo empieza en unos minutos.'); }, html`<p class="dim">Abrí Dropbox, tocá Permitir y pegá acá el código. Vence a los pocos minutos.</p><a class="btn ghost" href="${url}" target="_blank" rel="noopener noreferrer">Abrir Dropbox</a>`); $('#f-codigo').autocomplete = 'off'; });
+    }, html`<p class="dim">Está en la configuración de la app que creaste en Dropbox. No es una clave secreta.</p>`); $('#f-app_key').autocomplete = 'off';
+  },
   link() { form('Vincular una cuenta', [['email', 'Correo de la cuenta', 'email', true], ['name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', ROLES], ['from', 'No puede entrar antes del', 'date']], {}, async o => { await db.rpc('link_member', { p_email: o.email, p_name: o.name, p_initials: o.initials, p_role: o.role, p_from: o.from }); await store.sync(); render(true); toast('Cuenta vinculada, todavía sin acceso.'); }); },
 };
 const pendingLog = async () => { try { return await db.list('change_log', 'select=*&reconciled_at=is.null&order=id.desc&limit=50'); } catch { return []; } };
@@ -384,6 +392,12 @@ const A = {
     await store.sync(); render(true);
   },
   'stage-wait': () => stage.play(true), 'stage-now': () => stage.play(false),
+  'backup-connect': () => F.backup(),
+  'backup-now': async b => {
+    b.disabled = true; b.textContent = 'Copiando…'; let r;
+    try { for (let i = 0; i < 12; i++) { r = await backup({ accion: 'ahora' }); if (!r.sigue) break; b.textContent = `Faltan ${r.sigue}…`; } } finally { render(true); }
+    toast(r.ok ? 'Respaldo completo.' : 'Ya se está copiando. Fijate en unos minutos.');
+  },
   'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
   download: async b => { prefs.set({ mantener: true }); const p = $('progress', main), dl = $('#dl'); b.disabled = true; dl.textContent = 'Descargando…'; try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; dl.textContent = `Descargando: ${n} de ${t}.`; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
