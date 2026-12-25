@@ -14,6 +14,19 @@ test('fases del viaje', () => {
   assert.equal(p('2040-03-01T15:00:00Z').city, null); assert.equal(p('2040-03-04T12:00:00Z').city.id, 'a');
   assert.equal(p('2040-03-05T12:00:00Z').city.id, 'b'); assert.equal(p('2040-03-08T12:00:00Z').name, 'durante'); assert.equal(p('2040-03-09T12:00:00Z').name, 'despues');
 });
+test('fases: la noche de la salida y la de la vuelta siguen en el día que corresponde', () => {
+  const p = s => { const r = L.phase(set, cities, new Date(s)); return [r.name, r.city?.id, r.day]; };
+  // 21:30 en Argentina del día anterior a la llegada: en el destino ya es el día 2, pero el vuelo todavía no salió.
+  assert.deepEqual(p('2040-03-02T00:30:00Z'), ['durante', undefined, '2040-03-01']); assert.deepEqual(p('2040-03-02T03:30:00Z'), ['durante', 'a', '2040-03-02']);
+  // Entre ciudades: medianoche en la segunda, todavía 23:30 en la primera.
+  assert.deepEqual(p('2040-03-04T23:30:00Z'), ['durante', 'a', '2040-03-04']); assert.deepEqual(p('2040-03-05T00:30:00Z'), ['durante', 'b', '2040-03-05']);
+  // En vuelo de regreso: ya es el día siguiente en la última ciudad y todavía el último día en casa.
+  assert.deepEqual(p('2040-03-09T01:00:00Z'), ['durante', 'b', '2040-03-08']); assert.equal(p('2040-03-09T04:00:00Z')[0], 'despues');
+});
+test('plan en curso: ni el que ya terminó ni el que está cancelado', () => {
+  const e = (id, starts, ends, o) => ({ id, starts, ends, status: 'confirmado', day: '2040-03-03', tz: 'Europe/London', ...o }), l = [e(1, '09:00', '10:00'), e(2, '11:00', null, { status: 'cancelado' }), e(3, '12:00'), e(4, null, null, { part: 'Noche' })], at = t => L.current(l, new Date(`2040-03-03T${t}:00Z`)).id;
+  assert.deepEqual(['08:00', '09:30', '10:30', '12:30', '13:30'].map(at), [1, 1, 3, 3, 4]); assert.equal(L.current(l.slice(0, 1), new Date('2040-03-04T00:00:00Z')).id, 1); assert.equal(L.current([]), null);
+});
 test('próximo evento ignora cancelados y libres', () => { const e = (id, starts, status) => ({ id, starts, status, day: '2040-03-03', tz: 'UTC' }); assert.equal(L.nextEvent([e(1, '09:00', 'confirmado'), e(2, '11:00', 'cancelado'), e(3, '12:00', 'libre'), e(4, '13:00', 'confirmado')], new Date('2040-03-03T10:00:00Z')).e.id, 4); });
 test('totales: separa monedas, descuenta reintegros y excluye alternativas', () => { const x = (status, amount, currency, o) => ({ status, amount, currency, ...o }); assert.deepEqual(L.totals([x('pagado', 10, 'EUR'), x('pagado', 5, 'EUR', { refunded: 2 }), x('pagado', 7, 'GBP'), x('pendiente', 9, 'EUR', { alternative: true })]), { pagado: { EUR: 13, GBP: 7 }, pendiente: {}, estimado: {} }); });
 test('conversión: usa el débito real y no inventa monedas', () => { const r = { EUR: 0.5, ARS: 1000 }; assert.equal(L.convert(10, 'EUR', 'ARS', r), 20000); assert.equal(L.convert(10, 'CHF', 'USD', r), null); assert.equal(L.usd({ amount: 10, currency: 'EUR', usd_charged: 21 }, r), 21); });

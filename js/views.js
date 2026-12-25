@@ -15,6 +15,8 @@ export const city = id => S.cities.find(c => c.id === id);
 export const person = id => S.members.find(m => m.user_id === id);
 export const forced = () => admin() ? sessionStorage.getItem('dia') : null;
 export const now = () => L.phase(settings(), S.cities, new Date(), forced());
+/** Cambia cuando la pantalla dibujada deja de corresponder al momento: otro día, otra ciudad u otro plan en curso. */
+export const moment = () => { const n = now(), l = S.events.filter(e => e.day === n.day).sort(L.byTime); return [n.name, n.days, n.day, n.city?.id, n.name === 'durante' && !forced() && [L.current(l)?.id, L.nextEvent(S.events)?.e.id]].join(); };
 const LABEL = { confirmado: 'Confirmado', planificado: 'Planificado · flexible', opcional: 'Opcional', libre: 'Tiempo libre', pendiente: 'Pendiente', cancelado: 'Cancelado' };
 /** pos: qué parte de la foto conviene ver cuando se recorta, por ejemplo "70% 40%". */
 export const pic = (path, cls = '', alt = '', pos = '') => path ? html`<img class="pic ${cls}" data-src="${path}" alt="${alt}"${/^\d{1,3}% \d{1,3}%$/.test(pos) ? raw(` style="object-position:${pos}"`) : ''}>` : '';
@@ -96,13 +98,13 @@ const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
 function cityView(c, day, live) {
   const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
   const show = !live ? 'todo' : tab, d = show === 'manana' ? D.addDays(day, 1) : day, list = S.events.filter(e => e.day === d).sort(L.byTime);
-  const nx = live && !forced() ? L.nextEvent(S.events) : null, first = list.find(e => e.status !== 'libre' && e.status !== 'cancelado');
+  const nx = live && !forced() ? L.nextEvent(S.events) : null, first = L.current(list, live && show === 'hoy' && !forced() ? new Date() : new Date(0));
   const lodge = S.lodgings.filter(l => l.status !== 'cancelado' && (live ? l.checkin_date <= d && l.checkout_date >= d && (l.city_id === c.id || show === 'manana') : l.city_id === c.id));
   return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${land(c) ? `${land(c)} · ` : ''}${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
     : head(c.name.toUpperCase(), land(c))}
   <section class="hero ${live ? 'front' : ''}">${gallery(c, live)}<div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${D.range(c.arrives, c.departs)}</b><small>${D.daysBetween(c.arrives, c.departs)} NOCHES</small>`}<span class="cap">${(live && pick(c) || photos(c)[0])?.title || ''}</span></div>${wx(c)}</section>
   ${live ? seeking() : ''}<div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
-    ${nx && show === 'hoy' ? html`<p class="soon">Próximo: <b>${nx.e.title}</b> en ${D.duration(Date.now(), nx.at)}</p>` : ''}
+    ${nx && show === 'hoy' ? html`<p class="soon" data-soon="${nx.at.toISOString()}">Próximo: <b>${nx.e.title}</b> en <span>${D.duration(Date.now(), nx.at)}</span></p>` : ''}
     ${show === 'todo' ? days(S.events.filter(e => e.city_id === c.id)) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${list.length ? line(list) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
     ${lodge.map(l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${shots(l)[0] || stand(l) ? pic((shots(l)[0] || stand(l)).path) : ''}</a>`)}

@@ -376,3 +376,44 @@ test('encontrarse: buscar al grupo, responder con la ubicación, verla en el map
   await f.context().clearPermissions(); await f.click('[data-act=meet-share]'); await f.waitForSelector('#toast:has-text("ubicación está bloqueada")'); assert.equal((await pool.query('select lat from private.meets where user_id=$1', [ids.family])).rows[0].lat, null);
   for (const p of [a, f]) { assert.deepEqual(p.errs, []); await p.context().close(); } await pool.query('delete from private.meets');
 });
+
+// ---------- Señal mala, cambios de día y sesiones vencidas ----------
+test('sin conexión y sin cerrar la app: al volver al otro día muestra el día nuevo', async () => {
+  const p = await open('family', '2040-03-03T08:00:00Z'); await p.waitForSelector('.tl'); assert.match(await text(p), /03 MAR/); await p.context().setOffline(true);
+  await p.clock.setSystemTime(new Date('2040-03-04T08:00:00Z')); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForFunction(() => /04 MAR/.test(document.querySelector('.when').innerText)); assert.match(await text(p), /DÍA 03 DE 04/); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('volver a la app sin novedades no cierra lo que estaba abierto', async () => {
+  const p = await open('admin'); await p.waitForSelector('.count'); await go(p, '#/evento/20000000-0000-4000-8000-000000000002'); await p.click('.fold summary'); await p.evaluate(() => { document.querySelector('.fold').marca = 1; });
+  const back = async () => { await p.clock.runFor(70000); const r = p.waitForResponse(/flight_status/); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await r; await p.waitForTimeout(400); return p.evaluate(() => { const f = document.querySelector('.fold'); return [f.open, f.marca === 1]; }); };
+  assert.deepEqual(await back(), [true, true]); await pool.query(`update guides set title='País A nuevo' where id='p1'`); assert.deepEqual(await back(), [false, false]); await pool.query(`update guides set title='País A' where id='p1'`); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('la sesión vence con algo sin enviar: se borra el viaje, no lo pendiente, y no pasa a otra cuenta', async () => {
+  const p = await open('family', '2040-03-03T08:00:00Z'); await p.waitForSelector('.tl'); await go(p, '#/mas/bitacora'); await p.context().setOffline(true); await p.click('[data-act=new-memory]'); await p.fill('[name=body]', 'Antes de vencer'); await p.setInputFiles('#sheet [name=photo]', { name: 'a.jpg', mimeType: 'image/jpeg', buffer: await foto('Vence') }); await p.click('#sheet .form > .btn'); await p.waitForFunction(() => /Antes de vencer/.test(document.querySelector('#main').innerText));
+  const expire = async () => { await p.route('**/auth/v1/token?grant_type=refresh_token', r => r.fulfill({ status: 400, json: { error: 'invalid_grant' } })); await p.route('**/rest/v1/**', r => r.fulfill({ status: 401, json: { message: 'JWT expired' } })); await p.context().setOffline(false); await p.waitForFunction(() => /sigue guardado/.test(document.querySelector('#status').textContent)); await p.unrouteAll({ behavior: 'wait' }); };
+  await expire(); let s = await stored(p); assert.deepEqual([s.outbox, s.blobs, s.txt], [1, 1, '[]']);
+  const n = async () => (await pool.query(`select count(*)::int n from journal where body='Antes de vencer' and photo_path is not null`)).rows[0].n, enter = async w => { await p.fill('#email', w + '@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.waitForSelector('#main .pad'); };
+  await enter('family'); await p.waitForTimeout(300); assert.equal(await n(), 1); assert.equal((await stored(p)).outbox, 0);
+  await go(p, '#/mas/bitacora'); await p.context().setOffline(true); await p.click('[data-act=new-memory]'); await p.fill('[name=body]', 'Ajeno'); await p.click('#sheet .form > .btn'); await p.waitForFunction(() => /Ajeno/.test(document.querySelector('#main').innerText)); await expire();
+  await enter('budget'); s = await stored(p); assert.equal(s.outbox, 0); assert.doesNotMatch(s.txt, /Ajeno/); assert.equal((await pool.query(`select count(*)::int n from journal where body='Ajeno'`)).rows[0].n, 0); await p.context().close();
+});
+test('guardar: un rechazo no dice «Guardado», dos cambios seguidos no chocan y una respuesta perdida no es un conflicto', async () => {
+  const p = await open('admin'), T = '20000000-0000-4000-8000-000000000002', q = async () => (await pool.query('select title, description from events where id=$1', [T])).rows[0], was = await q(); await p.waitForSelector('.count'); await go(p, '#/evento/' + T);
+  const edit = async (n, v) => { await p.click('[data-act=edit-event]'); await p.fill(`#sheet [name=${n}]`, v); await p.click('#sheet .form > .btn'); };
+  await edit('description', 'Cuesta EUR 20'); await p.waitForFunction(() => /importes van solo en gastos/.test(document.querySelector('#sheet .err')?.textContent)); assert.equal((await stored(p)).outbox, 0); assert.equal((await q()).description, was.description); await p.keyboard.press('Escape');
+  await p.context().setOffline(true); for (const v of ['Primero', 'Segundo']) { await edit('title', v); await p.waitForFunction(x => !document.querySelector('#sheet').open && document.querySelector('#main').innerText.includes(x), v); } assert.equal((await stored(p)).outbox, 2);
+  await p.context().setOffline(false); await p.waitForFunction(() => !document.body.classList.contains('off')); assert.equal((await q()).title, 'Segundo'); assert.equal((await stored(p)).outbox, 0);
+  let cut = true; await p.route('**/rest/v1/events?*', async r => { if (r.request().method() === 'PATCH' && cut) { cut = false; await r.fetch(); return r.abort(); } return r.continue(); }); await p.evaluate(() => { document.querySelector('#toast').textContent = ''; }); await edit('title', 'Tercero'); await p.waitForFunction(() => /Guardado en el teléfono/.test(document.querySelector('#toast').textContent)); assert.equal((await q()).title, 'Tercero');
+  await p.evaluate(() => dispatchEvent(new Event('online'))); await p.waitForTimeout(900); assert.equal((await stored(p)).outbox, 0); await pool.query('update events set title=$2 where id=$1', [T, was.title]); assert.deepEqual(p.errs.filter(x => !/ERR_/.test(x)), []); await p.context().close();
+});
+test('red colgada: el pedido se corta y el cambio queda guardado en el teléfono', async () => {
+  const p = await open('family', '2040-03-03T08:00:00Z'); await p.waitForSelector('.tl'); await go(p, '#/explorar'); await p.route('**/rest/v1/**', () => {}); await p.click('[data-act=new-place]'); await p.fill('#sheet [name=name]', 'Con mala señal'); await p.click('#sheet .form > .btn'); await p.waitForTimeout(300); assert.equal(await p.evaluate(() => document.querySelector('#sheet').open), true);
+  await p.clock.runFor(26000); await p.waitForFunction(() => /Guardado en el teléfono/.test(document.querySelector('#toast').innerText)); assert.match(await text(p), /Con mala señal/); assert.equal((await stored(p)).outbox, 1); await p.context().close();
+});
+test('notificaciones: si la base perdió la suscripción del teléfono, se repone sola; si se desactivaron, no', async () => {
+  await pool.query(`update settings set data = data || '{"vapid":"QUJD","flags":{"explorar":true,"mapa":true,"juegos":true,"bitacora":true,"herramientas":true,"presupuesto":true,"push":true}}'`); await pool.query('delete from push_subscriptions');
+  const p = await open('family'), n = async () => (await pool.query('select count(*)::int n from push_subscriptions')).rows[0].n; await p.waitForSelector('.count');
+  await p.addInitScript(() => { Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); PushManager.prototype.getSubscription = async () => ({ endpoint: 'https://push.test/mio', toJSON: () => ({ endpoint: 'https://push.test/mio', keys: { p256dh: 'k', auth: 'a' } }), unsubscribe: async () => true }); });
+  await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector('.count'); await p.waitForTimeout(800); assert.equal(await n(), 1);
+  await go(p, '#/mas/avisos'); await p.click('[data-act=push-off]'); await p.waitForTimeout(500); assert.equal(await n(), 0); await p.reload(); await p.waitForSelector('#main .pad'); await p.waitForTimeout(800); assert.equal(await n(), 0);
+  await pool.query(`update settings set data = data - 'vapid'`); await pool.query(`update settings set data = jsonb_set(data, '{flags}', (data->'flags') - 'push')`); await p.context().close();
+});
