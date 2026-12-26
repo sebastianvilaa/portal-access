@@ -2,4 +2,4 @@
 export const BASE = 'https://arbzbofcidjbadjoyrfp.supabase.co';
 export const KEY = 'sb_publishable_u56lxbpJgCOBtxjU7vSBAA_lVCoQosM';
 export const BUCKET = 'trip';
-export const VERSION = '1.24.0';
+export const VERSION = '1.25.0';

@@ -553,3 +553,17 @@ test('comer y tomar algo: una tarjeta en la ciudad, la lista plegada y lo del d�
   await go(p, '#/comer/tres'); assert.doesNotMatch(await text(p), /Refugio/); assert.doesNotMatch((await stored(p)).txt, /Refugio de Montaña/); assert.deepEqual(p.errs, []); await p.context().close();
   const v = await open('family', '2040-03-03T08:00:00Z'); await v.waitForSelector('.tl'); assert.match(await text(v), /Comer y tomar algo ese día\s*Trattoria Prueba/); await v.context().close();
 });
+
+test('pagado y falta pagar: marcas en la cronología y la ficha, para todos, sin importes, y al registrar un gasto', async () => {
+  const E = 'a2500000-0000-4000-8000-000000000025', V = '20000000-0000-4000-8000-000000000001', CASA = '10000000-0000-4000-8000-000000000001';
+  await pool.query(`insert into events(id,scope,city_id,kind,title,status,day,part,tz,details,source,sync_state) values($1,'family','uno','actividad','Abadía de las entradas pendientes','pendiente','2040-03-04','Tarde','Europe/London','{"pendientes":["Comprar entradas"]}','Prueba','conciliado')`, [E]);
+  await pool.query(`update expenses set covers=array[$1::uuid] where concept='Tren'`, [V]); await pool.query(`update expenses set covers=array[$1::uuid], status='pendiente' where concept='Casa'`, [CASA]);
+  const f = await open('family'); await f.waitForSelector('.count'); await go(f, '#/ciudad/uno'); const mark = (p, t) => p.locator(`.tl li:has-text("${t}") .pago`).evaluateAll(l => l.map(x => x.getAttribute('aria-label')));
+  assert.deepEqual(await mark(f, 'Vuelo de prueba'), ['Pagado']); assert.deepEqual(await mark(f, 'Abadía'), ['Falta pagar']); assert.deepEqual(await mark(f, 'Check-in'), ['Falta pagar']); assert.deepEqual(await mark(f, 'Check-out'), []); assert.deepEqual(await mark(f, 'Paseo guiado'), []); assert.match(await f.innerText('.pago-key'), /Pagado\s+Falta pagar/);
+  await f.screenshot({ path: shots + '/pagos-ciudad.png', fullPage: true }); await go(f, '#/evento/' + E); assert.match(await text(f), /Pendiente\s*Falta pagar/i); await go(f, '#/evento/' + V); assert.match(await text(f), /Pagado/); assert.doesNotMatch((await stored(f)).txt, /"amount"|"payer"|"covers"/);
+  for (const k of [1.3, 2]) for (const w of [320, 393]) { await f.setViewportSize({ width: w, height: 852 }); await go(f, '#/ciudad/uno'); await f.evaluate(zoomText, k); await f.waitForTimeout(150); assert.deepEqual(await f.evaluate(problems), [], `${k} ${w}`); await f.screenshot({ path: `${shots}/pagos-${w}-${k}.png`, fullPage: true }); }
+  assert.deepEqual(f.errs, []); await f.context().close();
+  const a = await open('admin'); await a.waitForSelector('.count'); await go(a, '#/mas/presupuesto'); await a.click('[data-act=new-expense]'); await a.fill('[name=concept]', 'Entradas Abadía'); await a.fill('[name=amount]', '40'); await a.selectOption('[name=city_id]', 'uno'); await a.selectOption('[name=covers]', E); await a.click('#sheet .form > .btn'); await a.waitForFunction(() => /Entradas Abadía/.test(document.querySelector('#main').innerText)); await a.waitForTimeout(600);
+  await go(a, '#/ciudad/uno'); await a.waitForSelector('.tl li:has-text("Abadía") .pago.pagado'); assert.deepEqual(a.errs, []); await a.context().close();
+  await pool.query(`delete from expenses where concept='Entradas Abadía'`); await pool.query('delete from events where id=$1', [E]); await pool.query(`update expenses set covers='{}'`);
+});

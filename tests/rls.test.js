@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { as, ids, pool } from './support/pg.js';
 after(() => pool.end());
 const tables = ['members', 'settings', 'cities', 'lodgings', 'events', 'guides', 'documents', 'expenses', 'budgets', 'places',
-  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status'];
+  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status', 'pagos'];
 const count = async (u, t, w = 'true') => Number((await as(u, `select count(*) n from ${t} where ${w}`)).rows[0].n);
 const denied = p => assert.rejects(p, e => ['42501'].includes(e.code));
 
@@ -355,4 +355,24 @@ test('comer: cada tramo ve lo suyo y la base exige lo verificado', async () => {
   await put(ok); await put({ ...ok, precio: '€10 a €20 por persona', puntaje: 4.5, resenas: 10, dias: ['2040-03-03'], oculto: true });
   for (const [b, r, s] of [[{ ...ok, momento: 'cena' }, /momento/], [{ ...ok, antojo: '' }, /antojo/], [{ ...ok, lugar: undefined }, /lugar/], [{ ...ok, verificado: undefined }, /verificado/], [{ ...ok, puntaje: 4.5 }, /resenas/], [{ ...ok, resenas: 4 }, /puntaje/], [{ ...ok, puntaje: '4,5', resenas: 3 }, /números/], [{ ...ok, puntaje: 9, resenas: 3 }, /1 a 5/],
     [{ ...ok, dias: ['2041-01-01'] }, /entre/], [{ ...ok, dias: 'hoy' }, /listas/], [{ ...ok, resumen: 'Sale €10' }, /importes/i], [{ ...ok, encaja: 'x' }, /no admitida/], [ok, /ámbito/, 'solo'], [{ ...ok, fotos: [{ path: 'media/family/x.jpg' }] }, /crédito/]]) await assert.rejects(put(b, s), r, JSON.stringify(b));
+});
+
+test('pagos: salen del gasto, cambian solos, no inventan y la familia no recibe nada más que el estado', async () => {
+  const V = '20000000-0000-4000-8000-000000000001', T = '20000000-0000-4000-8000-000000000002', S3 = '20000000-0000-4000-8000-000000000004', CASA = '10000000-0000-4000-8000-000000000001', G = '40000000-0000-4000-8000-000000000001', GC = '40000000-0000-4000-8000-000000000002', GS = '40000000-0000-4000-8000-000000000003', DOC = '30000000-0000-4000-8000-000000000001';
+  const c = await pool.connect(); // todo se deshace al final
+  try {
+    await c.query('begin'); await c.query("update lodgings set status='confirmado' where id=$1", [CASA]); for (const t of ['events', 'expenses']) await c.query(`update ${t} set sync_state='conciliado'`); const est = async id => (await c.query('select estado v from pagos where ref=$1', [id])).rows[0]?.v ?? null, load = async o => (await c.query('select private.cargar($1,false) v', [JSON.stringify(o)])).rows[0].v, ev = (id, datos) => load([{ tabla: 'events', id, datos }]), g = (id, datos) => load([{ tabla: 'expenses', id, datos }]);
+    assert.equal(await est(V), null, 'confirmado sin gasto: no se sabe'); assert.equal(await est(T), null);
+    assert.equal((await g(G, { covers: [V] })).ok, true); assert.equal(await est(V), 'pagado'); assert.equal((await g(GC, { covers: [CASA] })).ok, true); assert.equal(await est(CASA), 'falta');
+    const antes = (await c.query(`select xmin::text x from pagos where ref=$1`, [V])).rows[0].x; await ev(T, { provider: 'Otro' }); assert.equal((await c.query(`select xmin::text x from pagos where ref=$1`, [V])).rows[0].x, antes);
+    await g(GC, { status: 'pagado' }); assert.equal(await est(CASA), 'pagado'); await g(GC, { status: 'pendiente', covers: [CASA, V] }); assert.equal(await est(V), 'falta', 'un gasto pagado y otro no: falta'); await g(GC, { alternative: true }); assert.equal(await est(V), 'pagado');
+    // Una compra con su comprobante queda marcada sin indicar nada más.
+    await g(G, { covers: [] }); assert.equal(await est(V), null); await g(G, { document_id: DOC }); assert.equal(await est(V), 'pagado');
+    for (const [datos, v] of [[{ status: 'pendiente', details: { pendientes: ['Comprar entradas'] } }, 'falta'], [{ status: 'opcional' }, null], [{ status: 'pendiente', details: { pendientes: ['Reservar la entrada gratuita'] } }, null], [{ details: { compra: 'anticipada' } }, 'falta'], [{ status: 'confirmado' }, null], [{ status: 'pendiente', details: { compra: 'no_necesita' } }, null], [{ status: 'cancelado' }, null]]) { assert.equal((await ev(T, datos)).ok, true); assert.equal(await est(T), v, JSON.stringify(datos)); }
+    assert.match((await g(G, { covers: [S3] })).error, /mismo tramo/); assert.match((await g(G, { covers: ['99999999-0000-4000-8000-000000000001'] })).error, /mismo tramo/); await g(GS, { covers: [S3] }); assert.equal(await est(S3), 'pagado');
+    assert.ok((await c.query('select * from private.ver_pagos()')).rows.some(r => r.pago === 'sin dato'));
+    const ve = async u => { await c.query('savepoint s'); await c.query('set local role authenticated'); await c.query(`select set_config('request.jwt.claim.sub',$1,true), set_config('request.jwt.claims',$2,true)`, [u, JSON.stringify({ sub: u, role: 'authenticated' })]); const r = (await c.query('select * from pagos')).rows, n = (await c.query('select novedades() v')).rows[0].v; await c.query('rollback to s'); return { r, n }; };
+    const f = await ve(ids.family); assert.deepEqual(Object.keys(f.r[0]).sort(), ['estado', 'ref', 'scope']); assert.ok(f.r.every(x => x.scope === 'family')); assert.ok(f.n.pagos); assert.ok((await ve(ids.admin)).r.some(x => x.ref === S3)); assert.equal((await ve(ids.outsider)).r.length, 0);
+  } finally { await c.query('rollback'); c.release(); }
+  await denied(as(ids.admin, `update pagos set estado='pagado'`)); await denied(as(ids.family, 'select * from private.ver_pagos()'));
 });
