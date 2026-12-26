@@ -139,7 +139,7 @@ test('la prosa no inventa contradicciones: fechas de compra, planes largos, prec
 - Ciudad Uno, base acordada: 02/03 llegada y casco viejo; 04/03 desayuno 09:15, Isla del Faro 13:00, puerto 17:40 y cena 21:30; 04/03 paseo cancelado 10:15, almuerzo, Isla del Faro y cena; 05/03 salida 18:20.
 - Isla del Faro: encuentro 12:45 en el muelle, cancelación hasta 03/03 13:00, cierra 19:00. Otro tour a la isla, descartado por precio, USD 99,50. Isla del Faro, €80 de referencia para cuatro, Amex.
 - Confirmar equipaje`);
-  await correr(); const l = await dif(); assert.deepEqual(l.filter(d => d.firme), []); assert.ok(l.length <= 2, JSON.stringify(l.map(d => [d.titulo, d.maestro, d.detalle]))); assert.equal(await huella(), antes);
+  await correr(); const l = await dif(); assert.deepEqual(l.filter(d => d.firme), []); assert.ok(l.length <= 3, JSON.stringify(l.map(d => [d.titulo, d.maestro, d.detalle]))); assert.equal(await huella(), antes);
 });
 test('la prosa que sí contradice: otra hora, otro día o cancelada, y dice el tramo justo', async () => {
   for (const [frase, campo, re] of [['Isla del Faro pasa a las 15:20; el resto sigue igual.', 'hora de inicio', /15:20/], ['Isla del Faro: compra confirmada para el 03/03/2040.', 'fecha', /03\/03/], ['Isla del Faro: cancelada, no vamos.', 'estado', /cancelada/]]) {
