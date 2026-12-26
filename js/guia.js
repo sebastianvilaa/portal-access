@@ -13,9 +13,9 @@ const primera = t => t.split(/(?<=[.!?…])\s/)[0];
 const donde = (x, c) => gmap(`${x.lugar || x.nombre}, ${c.name}`);
 
 // ---------- El día ----------
-/** Entrada a la guía de una fecha desde la cronología: el título del día y nada más. */
+/** Entrada a la guía de una fecha desde la cronología: lo firme está a la vista y el resto del plan, a un toque. */
 export const puerta = (day, id) => S.cities.filter(c => id ? c.id === id : c.arrives <= day && c.departs >= day).map(c => P.guiaDe(S, c.id, day)).filter(Boolean)
-  .map(g => html`<a class="puerta" href="#/dia/${g.body.ciudad}/${day}"><span>${g.title}</span><small>Ver la guía</small>${icon('next')}</a>`);
+  .map(g => html`<a class="puerta" href="#/dia/${g.body.ciudad}/${day}">${icon('route')}<span><b>${g.title}</b><small>Ver la guía del día</small></span>${icon('arrow')}</a>`);
 /** Un lugar escrito en la guía, con lo que traiga su ficha si es una idea. */
 function dato(x) {
   const g = x.idea && S.guides.find(i => i.id === x.idea); if (x.idea && !g) return null;
