@@ -28,7 +28,7 @@ export function rango(s, y) {
   const f = fechas(s, y)[0]; return f ? [f, null] : [null, null];
 }
 const ESTADO = [['cancelado', /\b(cancelad[oa]s?|anulad[oa]s?)\b/], ['confirmado', /\b(comprad[oa]s?|confirmad[oa]s?|reservad[oa]s?|pagad[oa]s?)\b/], ['pendiente', /\b(pendientes?|sin comprar|no compradas?|no reservad[oa]s?)\b/], ['descartado', /\b(descartad[oa]s?|suspendid[oa]s?)\b/]];
-const estados = s => { const t = plano(s).replace(/\bno (comprad|confirmad|reservad)[oa]s?\b/g, 'pendiente'); return ESTADO.filter(([, r]) => r.test(t)).map(e => e[0]); };
+const estados = s => { const t = plano(s).replace(/\bno (comprad|confirmad|reservad|pagad)[oa]s?\b/g, 'pendiente'); return ESTADO.filter(([, r]) => r.test(t)).map(e => e[0]); };
 const MOMENTO = /\b(manana|mediodia|tarde|atardecer|noche|temprano|primero|antes|despues|no|sin|ya|cambi\w*|reemplaz\w*|elimin\w*|agreg\w*|suma\w*)\b/g;
 const TENTATIVO = /orientativ|tentativ|aprox|alternativ|opcional|referencia|propuesta|posible|sujeto|cotizaci|estimad|evaluar|candidat/;
 // Mayúsculas que no abren la frase: nombres de lugares y prestadores.
@@ -180,7 +180,7 @@ export function comparar(md, app, base, descartadas = []) {
   // Con qué registros de la app se relaciona un texto: por nombre, y por el día si lo dice.
   const ciudades = new Set(app.cities.flatMap(c => palabras(c.name)));
   const fichas = [...app.events.map(r => ({ tbl: 'events', r, dia: r.day })), ...app.lodgings.map(r => ({ tbl: 'lodgings', r, dia: r.checkin_date })), ...app.tasks.map(r => ({ tbl: 'tasks', r, dia: r.day ?? r.due_on })), ...app.expenses.map(r => ({ tbl: 'expenses', r }))].map(x => {
-    const n = quien(x.tbl, x.r), w = claves(n).filter(p => !ciudades.has(p)); return { ...x, w: w.length || x.tbl !== 'events' ? w : claves(x.r.provider ?? '').filter(p => !ciudades.has(p)), frase: /→/.test(n) ? null : plano(n).replace(/^the /, '').replace(/\(.*?\)/g, '').split(/[:,]/)[0].trim(), ruta: /→/.test(n) ? lados(n) : null, texto: JSON.stringify(x.r) };
+    const n = quien(x.tbl, x.r), w = claves(n).filter(p => !ciudades.has(p)); return { ...x, w: w.length || x.tbl !== 'events' ? w : claves(x.r.provider ?? '').filter(p => !ciudades.has(p)), frase: /→/.test(n) ? null : plano(/\p{L}.*\p{Lu}/u.test(n.split(/[:,]/)[0]) || !/[:,]/.test(n) ? n : n.replace(/[:,]/g, ' ')).replace(/^the /, '').replace(/\(.*?\)/g, '').split(/[:,]/)[0].trim(), ruta: /→/.test(n) ? lados(n) : null, texto: JSON.stringify(x.r) };
   });
   const toca = (x, t, p, ds) => {
     if (x.ruta) { const s = new Set(p); return x.ruta[0].some(w => s.has(w)) && x.ruta.at(-1).some(w => s.has(w)) && /→/.test(t) ? 1 : 0; }
@@ -206,8 +206,10 @@ export function comparar(md, app, base, descartadas = []) {
   const entero = (x, t) => { const p = palabras(t); return (x.frase?.length > 6 && plano(t).includes(x.frase)) || (x.w.length > 1 && x.w.every(w => p.includes(w))); };
   /** Un tramo que nombra a una sola actividad y dice de ella otra hora, otro día u otro estado. */
   const contradice = t => {
-    for (const x of tramos(t)) {
-      if (TENTATIVO.test(plano(x))) continue; const l = fichas.filter(f => f.tbl === 'events' && !f.ruta && f.r.status !== 'cancelado' && entero(f, x)); if (l.length !== 1) continue;
+    for (const todo of tramos(t)) {
+      if (TENTATIVO.test(plano(todo))) continue; const l = fichas.filter(f => f.tbl === 'events' && !f.ruta && f.r.status !== 'cancelado' && entero(f, todo)); if (l.length !== 1) continue;
+      // Si abre el tramo, todo lo que sigue habla de ella; en medio de una lista, solo su parte.
+      const partes = todo.split(/,\s+/), x = partes.length <= 5 && entero(l[0], partes[0]) ? todo : partes.find(p => entero(l[0], p)); if (!x) continue;
       const { r } = l[0], h = propias(x), d = [...new Set(fechas(x, y).filter(enViaje))], e = estados(x), suyo = horas(l[0].texto), que = [];
       if (r.starts && h.length === 1 && !suyo.includes(h[0])) que.push('starts'); if (d.length === 1 && r.status === 'confirmado' && d[0] !== r.day && !AJENA.test(plano(x.slice(0, x.search(/\d{1,2}\/\d/))))) que.push('day');
       if (e.length === 1 && ['confirmado', 'cancelado'].includes(e[0]) && !estadoOk(e[0], r.status)) que.push('status');
