@@ -85,6 +85,8 @@ h1,h2,p,dl,dd,ol{margin:0;padding:0}ol{list-style:none}small{font-size:.875rem}
 .tl li:last-child a{border:0}.tl a>span{min-width:0;overflow-wrap:anywhere;display:grid;gap:3px;justify-items:start}.tl b{font-weight:600;font-size:1.1875rem;line-height:1.25}.tl small{font-size:1rem;color:#d6d4cc}.tl small .i{width:17px;height:17px;vertical-align:-3px;color:var(--paper)}
 .tl .cancelado b{text-decoration:line-through;color:var(--dim)}.tl .opcional i::before,.tl .planificado i::before{border-width:2px;padding:3px}
 .tl.plain li{grid-template-columns:22px 1fr}.tl.plain div{padding:12px 10px}.tl.plain small{display:block}
+.tl time small{display:block;font:600 .8125rem/1 var(--mid);letter-spacing:.06em;color:var(--dim);margin-bottom:2px}.tl .cama i::before{background:var(--lime);border-color:var(--ink);outline:2px solid var(--lime);outline-offset:-2px}.tl .alternativa i::before{background:var(--ink)}
+.tl small.rec{color:var(--lime)}.tl small.rec strong{font-weight:600}.tl small>b{font-size:inherit;line-height:inherit}
 small.changed,.changed{color:var(--hot)!important}
 .chip{display:inline-block;justify-self:start;font:600 .875rem/1 var(--mid);letter-spacing:.04em;padding:5px 8px;border:1px solid currentColor;border-radius:3px;color:var(--dim);font-style:normal;max-width:100%}.chip.confirmado{color:var(--lime)}.chip.pendiente,.chip.cancelado{color:var(--hot)}
 .quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
