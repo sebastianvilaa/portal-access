@@ -55,3 +55,9 @@ test('un transporte cancelado no genera recomendaciones y uno cargado en la ciud
   const o = change('A-B', { city_id: 'A', title: 'Tren a Ciudad B' }); assert.ok(names(F.agenda(o, { city: 'A' })).includes('A-B')); assert.ok(names(F.agenda(o, { city: 'B' })).includes('A-B'));
   assert.equal(F.link(ev('paseo', 'A', 'tren', '2040-06-03', '09:00'), cities), null);
 });
+test('indicaciones: valen mientras el alojamiento siga vigente y llegan a su ficha', () => {
+  const e = ev('x', 'B', 'tren', '2040-06-05', '10:00', { details: { indicaciones: { ida: { alojamiento: 'casa A', resumen: 'uno' }, llegada: [{ alojamiento: 'casa B', resumen: 'dos' }, { alojamiento: 'vieja', resumen: 'tres' }, { resumen: 'general' }] } } }), que = l => l.map(x => x.resumen);
+  assert.deepEqual(que(F.caminos(e, 'ida', lodgings)), ['uno']); assert.deepEqual(que(F.caminos(e, 'llegada', lodgings)), ['dos', 'general']); assert.deepEqual(F.caminos(e, 'viaje', lodgings), []); assert.deepEqual(F.caminos(events[0], 'ida', lodgings), []);
+  const casa = id => lodgings.find(l => l.id === id), en = (id, p, l = [e]) => F.deAlojamiento(casa(id), p, l).map(x => que(x.l));
+  assert.deepEqual(en('casa B', 'llegada'), [['dos']]); assert.deepEqual(en('casa A', 'ida'), [['uno']]); assert.deepEqual(en('vieja', 'llegada'), []); assert.deepEqual(en('casa B', 'llegada', [{ ...e, status: 'cancelado' }]), []);
+});

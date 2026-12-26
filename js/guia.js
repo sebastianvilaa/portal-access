@@ -20,15 +20,15 @@ export const puerta = (day, id) => S.cities.filter(c => id ? c.id === id : c.arr
 function dato(x) {
   const g = x.idea && S.guides.find(i => i.id === x.idea); if (x.idea && !g) return null;
   if (x.evento) { const e = S.events.find(i => i.id === x.evento); return e ? { nombre: e.title, texto: e.description && primera(e.description), foto: shots(e)[0], ficha: '#/evento/' + e.id } : null; }
-  return g ? { nombre: g.title, texto: g.body.resumen, ver: g.body.ver, duracion: g.body.duracion, lugar: g.body.lugar, foto: g.body.fotos?.[0], ...x, ficha: '#/idea/' + g.id } : x;
+  return g ? { nombre: g.title, texto: g.body.resumen, ver: g.body.ver, duracion: g.body.duracion, lugar: g.body.lugar, foto: g.body.fotos?.[0], ...x, ficha: '#/idea/' + g.id } : x.traslado && S.events.some(e => e.id === x.traslado) ? { ...x, camino: `#/evento/${x.traslado}?ver=${x.parte || 'ida'}` } : x;
 }
 /** Una línea a la vista; la foto y el resto aparecen al tocarla, sin salir del día. */
 function lugar(x, c) {
   const y = dato(x); if (!y) return '';
   const t = html`<span><b>${y.nombre}</b>${y.texto ? html`<small>${y.texto}</small>` : ''}${{ opcional: html`<small class="est">Opcional</small>`, pendiente: html`<small class="est hot">A confirmar</small>` }[y.estado] || ''}</span>`;
-  if (!y.ficha && !y.foto && !y.ver?.length && !y.duracion && !y.lugar && !y.enlace) return html`<div class="sitio plano">${t}</div>`; // sin nada más que mostrar, no se abre
+  if (!y.ficha && !y.foto && !y.ver?.length && !y.duracion && !y.lugar && !y.enlace && !y.camino) return html`<div class="sitio plano">${t}</div>`; // sin nada más que mostrar, no se abre
   return html`<details class="sitio"><summary>${t}${icon('plus')}</summary><div class="mas">${y.foto ? pic(y.foto.path, 'ancha', y.foto.title || '', y.foto.pos) : ''}${y.ver?.length ? bullets(y.ver) : ''}${y.duracion ? html`<p class="dim">${icon('clock')} ${y.duracion}</p>` : ''}
-    <div class="row"><a class="btn ghost" href="${donde(y, c)}" target="_blank" rel="noopener">${icon('pin')} Ver en el mapa</a>${y.ficha ? html`<a class="btn ghost" href="${y.ficha}">Ficha completa</a>` : ''}${site(y.enlace)}</div></div></details>`;
+    <div class="row"><a class="btn ghost" href="${donde(y, c)}" target="_blank" rel="noopener">${icon('pin')} Ver en el mapa</a>${y.ficha ? html`<a class="btn ghost" href="${y.ficha}">Ficha completa</a>` : ''}${y.camino ? html`<a class="btn ghost" href="${y.camino}">${icon('route')} Cómo ir</a>` : ''}${site(y.enlace)}</div></div></details>`;
 }
 /** Lo que acompaña a un momento del día queda plegado en una sola línea. */
 function extras(b, c) {

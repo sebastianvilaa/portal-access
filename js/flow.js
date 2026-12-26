@@ -78,3 +78,9 @@ export function agenda(data, { day, city }) {
   for (const s of st) if (day ? s.day === day : s.l.city_id === city) rows.push({ s, day: s.day, key: `${s.day} ${s.time} ${s.type === 'out' ? 0 : 2}${s.l.status === 'alternativa' ? 1 : 0}` });
   return rows.sort((a, b) => a.key.localeCompare(b.key));
 }
+
+// Indicaciones para moverse: el formato está en indicaciones.js.
+const vigente = (x, lodgings) => !x.alojamiento || lodgings.some(l => l.id === x.alojamiento && l.status !== 'cancelado');
+export const caminos = (e, parte, lodgings) => [e.details?.indicaciones?.[parte] || []].flat().filter(x => x && vigente(x, lodgings));
+/** Los transportes que explican cómo llegar a un alojamiento o cómo salir de él. */
+export const deAlojamiento = (l, parte, events) => l.status === 'cancelado' ? [] : events.filter(e => e.status !== 'cancelado').map(e => ({ e, l: caminos(e, parte, [l]).filter(x => x.alojamiento === l.id) })).filter(x => x.l.length).sort((a, b) => (a.e.day + (a.e.starts || '')).localeCompare(b.e.day + (b.e.starts || '')));

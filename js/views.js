@@ -5,6 +5,7 @@ import * as F from './flow.js';
 import { S, me, settings } from './store.js';
 import { pick } from './portada.js';
 import { banner } from './grupo.js';
+import { indicaciones, deEstadia } from './indicaciones.js';
 import { alternativas, mesa, puerta } from './guia.js';
 import { comida, fechas } from './plan.js';
 
@@ -155,7 +156,7 @@ function arrival(s) {
 export function stayRow(s) {
   const { l } = s, inn = s.type === 'in', t = inn ? l.checkin_time : l.checkout_time, [a, b] = String(t || '').match(/\d\d:\d\d/g) || [], date = inn ? l.checkin_date : l.checkout_date;
   const official = a && `Horario oficial: ${b ? `de ${a} a ${b}` : inn ? `desde las ${a}` : `hasta las ${a}`}${s.day !== date ? ` del ${D.dayMonth(date).toLowerCase()}` : ''}`;
-  return html`<li class="cama ${l.status}"><time>${a ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${inn ? a : b || a}` : '—'}</time><i></i><a href="#/alojamiento/${l.id}"><span><b>${inn ? html`Check-in${moneda(l.id)}` : 'Check-out'}</b><small>${icon('bed')} ${l.name}</small>${official ? html`<small>${official}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(l.city_id).tz, s.day, s.next.length > 1))}${l.status === 'confirmado' ? '' : chip(l.status)}</span>${icon('next')}</a></li>`;
+  return html`<li class="cama ${l.status}"><time>${a ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${inn ? a : b || a}` : '—'}</time><i></i><a href="#/alojamiento/${l.id}?ver=${inn ? 'llegada' : 'ida'}"><span><b>${inn ? html`Check-in${moneda(l.id)}` : 'Check-out'}</b><small>${icon('bed')} ${l.name}</small>${official ? html`<small>${official}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(l.city_id).tz, s.day, s.next.length > 1))}${l.status === 'confirmado' ? '' : chip(l.status)}</span>${icon('next')}</a></li>`;
 }
 
 const line = l => html`<ol class="tl">${l.map(r => r.s ? stayRow(r.s) : planRow(r))}</ol>`;
@@ -193,7 +194,7 @@ const changed = e => e.previous ? html`<div class="alert"><b>Cambió el horario<
 export function eventPage(id) {
   const e = S.events.find(x => x.id === id); if (!e) return gone();
   if (['tour', 'actividad', 'comida'].includes(e.kind)) return activityPage(e);
-  const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = L.docsFor(e, tickets()), c = city(e.city_id);
+  const d = e.details || {}, move = ['vuelo', 'tren', 'traslado'].includes(e.kind), at = e.starts && D.instant(e.day, e.starts, e.tz), to = e.ends && D.instant(e.end_day || e.day, e.ends, e.end_tz || e.tz), docs = L.docsFor(e, tickets()), c = city(e.city_id), guiado = F.caminos(e, 'ida', S.lodgings).length > 0;
   const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null, home = move && F.base(e, S), out = home && !d.salida_alojamiento ? F.exit(e, home) : null;
   return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   <section class="hero low">${d.foto ? pic(d.foto) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
@@ -201,8 +202,9 @@ export function eventPage(id) {
   ${changed(e)}
   ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
   ${move ? live(e) : ''}
-  ${be ? html`<div class="tip"><small>RECOMENDACIÓN DE LA APP, NO ES UN HORARIO OFICIAL</small><p>Estar en ${d.desde || e.place || 'el lugar'} a las <b>${D.localTime(e.tz, be)}</b>${D.localDay(e.tz, be) !== e.day ? ' del día anterior' : ''}.</p>${d.salida_alojamiento ? html`<p>Salir del alojamiento a las <b>${d.salida_alojamiento}</b>.</p>` : out?.leave ? html`<p>Salir de ${home.name} a las <b>${D.localTime(e.tz, out.leave)}</b>${D.localDay(e.tz, out.leave) !== e.day ? ' del día anterior' : ''}. Calcula unos ${out.min} min de viaje, estimados por distancia.</p>` : ''}</div>` : ''}
+  ${be ? html`<div class="tip"><small>RECOMENDACIÓN DE LA APP, NO ES UN HORARIO OFICIAL</small><p>Estar en ${d.desde || e.place || 'el lugar'} a las <b>${D.localTime(e.tz, be)}</b>${D.localDay(e.tz, be) !== e.day ? ' del día anterior' : ''}.</p>${d.salida_alojamiento ? html`<p>Salir del alojamiento a las <b>${d.salida_alojamiento}</b>.</p>` : out?.leave ? html`<p>Salir de ${home.name} a las <b>${D.localTime(e.tz, out.leave)}</b>${D.localDay(e.tz, out.leave) !== e.day ? ' del día anterior' : ''}.${guiado ? '' : ` Calcula unos ${out.min} min de viaje, estimados por distancia.`}</p>` : ''}</div>` : ''}
   ${e.description ? html`<p>${e.description}</p>` : ''}
+  ${indicaciones(e)}
   <dl>${fact('Lugar', e.place)}${fact('Proveedor', e.provider)}${fact('Servicio', d.servicio)}${fact('Terminal', d.terminal)}${fact('Asientos', d.asientos)}${fact('Equipaje', d.equipaje)}${fact('Duración', d.duracion)}${fact('Recorrido', d.recorrido)}${fact('Notas', d.notas)}</dl>
   <div class="row">${docs.map(x => html`<a class="btn" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`)}${e.maps_query || e.place ? html`<a class="btn ghost" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${d.enlace && /^https:/.test(d.enlace) ? html`<a class="btn ghost" href="${d.enlace}" target="_blank" rel="noopener">Sitio oficial</a>` : ''}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}</div>${missing('event_id', e)}${backstage(e, 'events')}</div>`;
 }
@@ -242,7 +244,7 @@ const phone = t => { const m = /\+\d[\d ()-]{6,}\d/.exec(t || ''); return m ? ht
 
 const other = (id, t) => { const x = S.lodgings.find(l => l.id === id); return x ? html`<a class="link" href="#/alojamiento/${x.id}">${t}: ${x.name}</a>` : ''; };
 /** Primero lo que se disfruta y se consulta en viaje. Lo que falta averiguar queda en Administración y las gestiones, en Pendientes. */
-export function lodgingPage(id) {
+export function lodgingPage(id, ver) {
   const l = S.lodgings.find(x => x.id === id); if (!l) return gone();
   const c = city(l.city_id), d = l.details || {}, n = D.daysBetween(l.checkin_date, l.checkout_date), docs = tickets().filter(x => x.lodging_id === l.id), link = site(d.enlace);
   return html`${head('ALOJAMIENTO', c?.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
@@ -251,6 +253,7 @@ export function lodgingPage(id) {
   ${l.status === 'cancelado' ? html`<div class="tip"><small>YA NO ES NUESTRO ALOJAMIENTO</small><p>${[d.cancelacion?.fecha && `Se canceló el ${D.dayMonth(d.cancelacion.fecha).toLowerCase()}.`, admin() && d.cancelacion?.motivo].filter(Boolean).join(' ')}</p>${other(d.cancelacion?.reemplazo, 'Ver el actual')}</div>` : ''}
   ${d.resumen ? html`<p class="lead">${d.resumen}</p>` : ''}
   <div class="clock">${hour('CHECK-IN', l.checkin_time, l.checkin_date)}<i>${icon('arrow')}</i>${hour('CHECK-OUT', l.checkout_time, l.checkout_date)}</div>
+  ${deEstadia(l, ver)}
   ${d.servicios?.length ? block('SERVICIOS', services(d.servicios)) : ''}
   ${l.address || d.zona ? block('DÓNDE QUEDA', html`${l.address ? html`<p>${l.address}</p>` : ''}${d.zona ? html`<p class="dim">${d.zona}</p>` : ''}${l.address ? html`<button class="link" data-act="copy" data-v="${l.address}">Copiar dirección</button>` : ''}${point(l, l.name)}`) : ''}
   ${l.address ? html`<div class="row"><a class="btn" href="${gdir(l.maps_query || l.address)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a></div>` : ''}
@@ -281,6 +284,7 @@ function activityPage(e) {
   <section class="ours"><h2 class="h">NUESTRA VISITA <small class="st ${e.status}">${LABEL[e.status] || e.status}</small></h2>${pagoTag(e.id)}
   <div class="clock ${be || e.ends ? '' : 'one'}"><div><small>${e.starts ? 'EMPIEZA' : 'MOMENTO'}</small><strong>${e.starts || e.part || 'A definir'}</strong><small>${D.weekday(e.day)} ${D.dayMonth(e.day)}</small></div>${be ? html`<i></i><div><small>LLEGAR A LAS</small><strong>${D.localTime(e.tz, be)}</strong><small>${d.anticipacion_de ? `lo pide ${d.anticipacion_de}` : 'recomendación de la app'}</small></div>` : e.ends ? html`<i></i><div><small>TERMINA</small><strong>${e.ends}</strong></div>` : ''}</div>
   ${d.visita ? html`<p>${d.visita}</p>` : ''}${specs([['Idioma', d.idioma], ['Van', d.participantes], ['Termina en', d.termina], ['Salir del alojamiento', d.salida_alojamiento], ['Con', e.provider]])}${d.notas ? html`<p class="pre">${d.notas}</p>` : ''}</section>
+  ${indicaciones(e)}
   ${e.place ? block(d.encuentro ? 'PUNTO DE ENCUENTRO' : 'DÓNDE QUEDA', html`<p>${d.encuentro || d.direccion || e.place}</p>${point(e, e.place)}`) : ''}
   ${d.duracion || d.horarios || d.acceso || d.reserva || d.practica?.length ? block('PARA ORGANIZARSE', html`<dl>${fact(tour ? 'Dura' : 'Tiempo sugerido', d.duracion)}${fact('Horarios', d.horarios)}${fact('Entrada', d.reserva)}${fact('Acceso', d.acceso)}</dl>${bullets(d.practica)}${d.verificado ? html`<p class="dim">Datos del sitio oficial, revisados el ${D.dayMonth(d.verificado).toLowerCase()} de ${d.verificado.slice(0, 4)}. Conviene confirmarlos antes de ir.</p>` : ''}`) : ''}
   ${d.contacto ? block('CONTACTO', html`<p>${d.contacto}</p>${phone(d.contacto)}`) : ''}
