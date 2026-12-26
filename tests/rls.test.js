@@ -32,7 +32,7 @@ test('familia: sin importes, sin extensión individual', async () => {
   assert.equal(await count(u, 'cities'), 2);
   assert.equal(await count(u, 'documents'), 2);
   assert.equal(await count(u, 'reminders', 'money'), 0);
-  assert.deepEqual((await as(u, 'select name from storage.objects order by 1')).rows.map(r => r.name), ['docs/a.pdf', 'docs/d.pdf', 'media/family/casa-1.jpg', 'media/family/casa-2.jpg', 'media/family/tour-1.jpg', 'media/family/x.jpg']);
+  assert.deepEqual((await as(u, 'select name from storage.objects order by 1')).rows.map(r => r.name), ['docs/a.pdf', 'docs/d.pdf', 'media/family/casa-1.jpg', 'media/family/casa-2.jpg', 'media/family/dia-1.jpg', 'media/family/idea-1.jpg', 'media/family/tour-1.jpg', 'media/family/x.jpg']);
 });
 test('presupuesto: ve el familiar, no el individual', async () => {
   const u = ids.budget;
@@ -43,7 +43,7 @@ test('presupuesto: ve el familiar, no el individual', async () => {
   await denied(as(u, `insert into expenses(scope,category,concept,status,amount,currency) values('solo','x','x','pagado',1,'EUR')`));
 });
 test('administrador ve todo', async () => {
-  for (const [t, n] of [['cities', 3], ['expenses', 3], ['documents', 4], ['budgets', 2], ['storage.objects', 10]]) assert.equal(await count(ids.admin, t), n, t);
+  for (const [t, n] of [['cities', 3], ['expenses', 3], ['documents', 4], ['budgets', 2], ['storage.objects', 12]]) assert.equal(await count(ids.admin, t), n, t);
 });
 test('solo el administrador edita itinerario, permisos y ajustes', async () => {
   for (const u of [ids.family, ids.budget]) {
@@ -317,4 +317,17 @@ test('ubicación del grupo: puntual, solo para personas con acceso, vence y no d
   await call(ids.admin, 'meet_share', 51.6, -0.13, 10); l = await call(ids.admin, 'meet_stop', 'ubicacion'); assert.equal(of(l, ids.admin).lat, null);
   await call(ids.family, 'meet_share', 1, 1, 1); await pool.query('update members set active=false where user_id=$1', [ids.family]); await denied(call(ids.family, 'meet_state')); assert.equal(of(await call(ids.admin, 'meet_state'), ids.family), undefined); await pool.query('update members set active=true where user_id=$1', [ids.family]);
   await pool.query('delete from private.meets'); await pool.query('delete from push_subscriptions');
+});
+test('guía: cada tramo ve lo suyo y nadie sin permiso la edita', async () => {
+  for (const u of [ids.family, ids.budget]) assert.equal(await count(u, 'guides', `scope='solo'`), 0);
+  assert.equal(await count(ids.family, 'guides', `kind in ('dia','idea')`), 3); assert.equal(await count(ids.admin, 'guides', `kind in ('dia','idea')`), 4);
+  assert.equal((await as(ids.family, `update guides set title='x' where kind='idea'`)).rowCount, 0); await denied(as(ids.family, `insert into guides(id,kind,title,body) values('z','idea','z','{"ciudad":"uno","resumen":"r","encaja":"e","cambio":"libre"}')`));
+});
+test('guía: la base rechaza lo que no se puede sostener', async () => {
+  const idea = { ciudad: 'uno', resumen: 'r', encaja: 'e', cambio: 'libre' }, dia = { ciudad: 'uno', dia: '2040-03-04', resumen: 'r' }, bloque = l => ({ ...dia, bloques: [{ momento: 'tarde', lugares: [l] }] });
+  const put = (kind, body, scope = 'family') => as(ids.admin, `insert into guides(id,scope,kind,title,body) values('z',$1,$2,'Prueba',$3)`, [scope, kind, body]);
+  await put('idea', idea); await put('dia', dia); await put('dia', bloque({ nombre: 'Plaza', estado: 'opcional' })); await put('dia', { ...dia, dia: '2040-03-03', oculto: true });
+  for (const [k, b, r, s] of [['idea', { ...idea, precio: '€10' }, /verificado/], ['idea', { ...idea, resumen: 'Sale €10' }, /importes/i], ['idea', { ...idea, cambio: 'x' }, /cambio/], ['idea', { ...idea, otra: 1 }, /no admitida/], ['idea', idea, /ámbito/, 'solo'], ['idea', { ...idea, ciudad: 'zz' }, /No existe la ciudad/], ['idea', { ...idea, enlace: 'http://x' }, /https/],
+    ['idea', { ...idea, fotos: [{ path: 'media/family/no.jpg', credit: 'x' }] }, /No existe la foto/], ['idea', { ...idea, fotos: [{ path: 'media/family/x.jpg' }] }, /crédito/], ['idea', { ...idea, fotos: [{ path: 'media/solo/y.jpg', credit: 'x' }] }, /media\/family/],
+    ['dia', { ...dia, dia: '2041-01-01' }, /tiene que estar entre/], ['dia', { ...dia, dia: '2040-03-03' }, /ya tiene su guía/], ['dia', bloque({ nombre: 'x', estado: 'confirmado' }), /confirmado/], ['dia', bloque({ evento: '20000000-0000-4000-8000-000000000004' }), /No existe el evento/], ['dia', bloque({ idea: 'idea-tres' }), /No existe la alternativa/], ['dia', bloque({ nombre: 'x', foto: { path: 'media/family/x.jpg' } }), /crédito/], ['dia', { ...dia, bloques: [{ momento: 'siesta' }] }, /momento/]]) await assert.rejects(put(k, b, s), r, JSON.stringify(b));
 });

@@ -1,4 +1,5 @@
 import { auth, db, files, Offline, ApiError } from './api.js';
+import { fotos } from './plan.js';
 // Todo lo privado vive en IndexedDB, separado por usuario, y se borra al salir. El service worker no lo toca.
 const NAME = 'portal-private';
 let conn;
@@ -76,7 +77,7 @@ async function pull() {
   await kv.set('snap', S); for (const p of fresh) file(p).catch(() => {});
 }
 export const paths = s => [...new Set([
-  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...[...(c.editorial?.photos || []), ...(c.editorial?.portada || [])].map(p => p?.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, r.details?.ilustrativa?.path, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.documents.map(d => d.path),
+  ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...[...(c.editorial?.photos || []), ...(c.editorial?.portada || [])].map(p => p?.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, r.details?.ilustrativa?.path, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.guides.filter(g => ['dia', 'idea'].includes(g.kind)).flatMap(g => fotos(g.body).map(p => p.path)), ...s.documents.map(d => d.path),
   ...s.places.map(p => p.photo_path), ...s.journal.map(j => j.photo_path), ...s.expenses.map(e => e.photo_path), ...s.members.map(m => m.photo_path),
 ].filter(Boolean))];
 

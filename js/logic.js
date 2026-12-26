@@ -16,7 +16,7 @@ export function phase(settings, cities, now = new Date(), forcedDay = null) {
   return { name: 'durante', city: current, day: current && day > end ? end : day, start };
 }
 export const cityDays = c => daysBetween(c.arrives, c.departs) + 1;
-const partOrder = { 'Mañana': '08:59', 'Mediodía': '12:59', 'Tarde': '15:59', 'Noche': '20:59' };
+const partOrder = { 'Mañana': '08:59', 'Mediodía': '12:59', 'Tarde': '15:59', 'Atardecer': '19:59', 'Noche': '20:59' };
 export const sortKey = e => `${e.day} ${e.starts || partOrder[e.part] || '23:58'}`;
 export const byTime = (a, b) => sortKey(a).localeCompare(sortKey(b));
 export function nextEvent(events, now = new Date()) {
@@ -26,7 +26,7 @@ export function nextEvent(events, now = new Date()) {
 /** De los planes de un día, el que está en curso o el próximo. Si ya pasaron todos, el último. */
 export function current(list, now = new Date()) {
   const l = list.filter(e => !['cancelado', 'libre'].includes(e.status));
-  const until = e => e.ends ? instant(e.end_day || e.day, e.ends, e.end_tz || e.tz) : e.starts ? new Date(+instant(e.day, e.starts, e.tz) + 36e5) : instant(e.day, { 'Mañana': '12:00', 'Mediodía': '15:00', 'Tarde': '20:00' }[e.part] || '23:59', e.tz);
+  const until = e => e.ends ? instant(e.end_day || e.day, e.ends, e.end_tz || e.tz) : e.starts ? new Date(+instant(e.day, e.starts, e.tz) + 36e5) : instant(e.day, { 'Mañana': '12:00', 'Mediodía': '15:00', 'Tarde': '20:00', 'Atardecer': '21:00' }[e.part] || '23:59', e.tz);
   return l.find(e => until(e) > now) || l.at(-1) || null;
 }
 export function km(a, b) {
