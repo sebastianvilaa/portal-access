@@ -28,6 +28,14 @@ export const dot = t => html`${t}<b class="dot">.</b>`;
 export const empty = (t, d = '') => html`<div class="empty"><strong>${t}</strong><p>${d}</p></div>`;
 export const head = (title, sub, back = true, act = '') => html`<header class="top">${back ? html`<button class="round" data-act="back" aria-label="Volver">${icon('back')}</button>` : html`<span class="gap"></span>`}<div><h1>${dot(title)}</h1>${sub ? html`<p>${sub}</p>` : ''}</div>${act || html`<span class="gap"></span>`}</header>`;
 const add = (what, label) => html`<button class="round" data-act="${what}" aria-label="${label}">${icon('plus')}</button>`;
+/** Pagado o por pagar. Sale del estado que informa la base, sin importes. Si no se sabe, no hay marca. */
+const PAGO = { pagado: 'Pagado', falta: 'Falta pagar' };
+const pago = id => { const s = S.pagos.find(p => p.ref === id)?.estado; return PAGO[s] ? s : null; };
+const moneda = id => { const s = pago(id); return s ? html` <span class="pago ${s}" role="img" aria-label="${PAGO[s]}">${icon(s)}</span>` : ''; };
+/** En la ficha va también con palabras. */
+const pagoTag = id => { const s = pago(id); return s ? html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>` : ''; };
+/** Qué significa cada ícono, solo con los que aparecen en esa lista. */
+const pagoKey = rows => { const l = Object.keys(PAGO).filter(k => rows.some(r => pago(r.e?.id || r.s.type === 'in' && r.s.l.id) === k)); return l.length ? html`<p class="pago-key">${l.map(s => html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>`)}</p>` : ''; };
 export const chip = s => html`<span class="chip ${s}">${LABEL[s] || s}</span>`;
 /** Avisos ya vencidos: los recordatorios sueltos y los de pendientes que siguen abiertos. */
 export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: t.title, fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date()).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
@@ -129,7 +137,7 @@ const hopOf = e => { const d = e.details || {}, to = e.ends && D.instant(e.end_d
 export const momento = t => t ? html`<span class="mom">${t}</span>` : '';
 /** `en`: lo que va en la columna de la hora cuando no es la propia. `mas`: una frase en lugar de la dirección. */
 export const planRow = ({ e, lands }, { en, mas } = {}) => lands ? html`<li class="${e.status}"><time>${en || html`<small>LLEGADA</small>${e.ends}`}</time><i></i><a href="#/evento/${e.id}"><span><b>${e.title}</b><small>${e.details?.hasta ? html`${icon('pin')} ${e.details.hasta} · ` : ''}salió el ${D.dayMonth(e.day).toLowerCase()} a las ${e.starts}</small></span>${icon('next')}</a></li>`
-  : html`<li class="${e.status}"><time>${en ?? (e.starts || (e.part ? momento(e.part) : '—'))}</time><i></i><a href="#/evento/${e.id}"><span><b>${e.title}</b>${F.link(e, S.cities) ? hopOf(e) : mas ? html`<small>${mas}</small>` : where(e)}${e.previous ? html`<small class="changed">Horario modificado · antes ${e.previous.starts}</small>` : ''}${['confirmado', 'libre'].includes(e.status) ? '' : chip(e.status)}</span>${icon('next')}</a></li>`;
+  : html`<li class="${e.status}"><time>${en ?? (e.starts || (e.part ? momento(e.part) : '—'))}</time><i></i><a href="#/evento/${e.id}"><span><b>${e.title}${moneda(e.id)}</b>${F.link(e, S.cities) ? hopOf(e) : mas ? html`<small>${mas}</small>` : where(e)}${e.previous ? html`<small class="changed">Horario modificado · antes ${e.previous.starts}</small>` : ''}${['confirmado', 'libre'].includes(e.status) ? '' : chip(e.status)}</span>${icon('next')}</a></li>`;
 const RIDE = { vuelo: 'vuelo', tren: 'tren', traslado: 'traslado' }, tell = t => html`<small class="rec"><b>Recomendado:</b> ${t}</small>`;
 /** Consejo para la salida según el próximo transporte. Se calcula acá: nunca reemplaza al horario oficial. */
 function advice(n, tz, day, many) {
@@ -147,14 +155,14 @@ function arrival(s) {
 export function stayRow(s) {
   const { l } = s, inn = s.type === 'in', t = inn ? l.checkin_time : l.checkout_time, [a, b] = String(t || '').match(/\d\d:\d\d/g) || [], date = inn ? l.checkin_date : l.checkout_date;
   const official = a && `Horario oficial: ${b ? `de ${a} a ${b}` : inn ? `desde las ${a}` : `hasta las ${a}`}${s.day !== date ? ` del ${D.dayMonth(date).toLowerCase()}` : ''}`;
-  return html`<li class="cama ${l.status}"><time>${a ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${inn ? a : b || a}` : '—'}</time><i></i><a href="#/alojamiento/${l.id}"><span><b>${inn ? 'Check-in' : 'Check-out'}</b><small>${icon('bed')} ${l.name}</small>${official ? html`<small>${official}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(l.city_id).tz, s.day, s.next.length > 1))}${l.status === 'confirmado' ? '' : chip(l.status)}</span>${icon('next')}</a></li>`;
+  return html`<li class="cama ${l.status}"><time>${a ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${inn ? a : b || a}` : '—'}</time><i></i><a href="#/alojamiento/${l.id}"><span><b>${inn ? html`Check-in${moneda(l.id)}` : 'Check-out'}</b><small>${icon('bed')} ${l.name}</small>${official ? html`<small>${official}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(l.city_id).tz, s.day, s.next.length > 1))}${l.status === 'confirmado' ? '' : chip(l.status)}</span>${icon('next')}</a></li>`;
 }
 
 const line = l => html`<ol class="tl">${l.map(r => r.s ? stayRow(r.s) : planRow(r))}</ol>`;
 /** Cronología de una ciudad. Cada día lleva a su guía, que cuenta el resto. */
 function days(c) {
   const l = F.agenda(S, { city: c.id });
-  return fechas(S, c).map(d => { const x = l.filter(r => r.day === d); return html`<section class="jornada"><h2 class="h day">${D.weekday(d)} <em>${D.dayMonth(d)}</em></h2>${puerta(d, c.id)}${x.length ? line(x) : html`<p class="dim">Sin planes fijos.</p>`}</section>`; });
+  return html`${pagoKey(l)}${fechas(S, c).map(d => { const x = l.filter(r => r.day === d); return html`<section class="jornada"><h2 class="h day">${D.weekday(d)} <em>${D.dayMonth(d)}</em></h2>${puerta(d, c.id)}${x.length ? line(x) : html`<p class="dim">Sin planes fijos.</p>`}</section>`; })}`;
 }
 
 // ---------- Viaje ----------
@@ -189,7 +197,7 @@ export function eventPage(id) {
   const lead = d.anticipacion_min, be = at && lead ? new Date(at - lead * 60000) : null, home = move && F.base(e, S), out = home && !d.salida_alojamiento ? F.exit(e, home) : null;
   return html`${head(e.kind.toUpperCase(), D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   <section class="hero low">${d.foto ? pic(d.foto) : cover(c)}<div class="shade"></div><div class="when"><strong class="t">${e.title}</strong></div></section>
-  <div class="pad">${chip(e.status)}
+  <div class="pad"><p class="states">${chip(e.status)}${pagoTag(e.id)}</p>
   ${changed(e)}
   ${e.starts ? html`<div class="clock"><div><small>${move ? 'SALIDA' : 'EMPIEZA'}</small><strong>${e.starts}</strong><small>${d.desde || ''}</small></div>${e.ends ? html`<i>${to && at ? D.duration(at, to) : ''}</i><div><small>${move ? 'LLEGADA' : 'TERMINA'}</small><strong>${e.ends}</strong><small>${d.hasta || ''}${e.end_day && e.end_day !== e.day ? ` · ${D.dayMonth(e.end_day)}` : ''}</small></div>` : ''}</div><p class="dim">Horario oficial, en hora local de cada lugar.</p>` : ''}
   ${move ? live(e) : ''}
@@ -239,7 +247,7 @@ export function lodgingPage(id) {
   const c = city(l.city_id), d = l.details || {}, n = D.daysBetween(l.checkin_date, l.checkout_date), docs = tickets().filter(x => x.lodging_id === l.id), link = site(d.enlace);
   return html`${head('ALOJAMIENTO', c?.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   ${top(l, c, d.unidad || '')}<div class="pad">
-  <p class="stay"><b>${D.range(l.checkin_date, l.checkout_date)}</b><span>${n} ${n === 1 ? 'noche' : 'noches'}</span><span class="chip ${l.status}">${RESERVE[l.status] || l.status}</span></p>
+  <p class="stay"><b>${D.range(l.checkin_date, l.checkout_date)}</b><span>${n} ${n === 1 ? 'noche' : 'noches'}</span><span class="chip ${l.status}">${RESERVE[l.status] || l.status}</span>${pagoTag(l.id)}</p>
   ${l.status === 'cancelado' ? html`<div class="tip"><small>YA NO ES NUESTRO ALOJAMIENTO</small><p>${[d.cancelacion?.fecha && `Se canceló el ${D.dayMonth(d.cancelacion.fecha).toLowerCase()}.`, admin() && d.cancelacion?.motivo].filter(Boolean).join(' ')}</p>${other(d.cancelacion?.reemplazo, 'Ver el actual')}</div>` : ''}
   ${d.resumen ? html`<p class="lead">${d.resumen}</p>` : ''}
   <div class="clock">${hour('CHECK-IN', l.checkin_time, l.checkin_date)}<i>${icon('arrow')}</i>${hour('CHECK-OUT', l.checkout_time, l.checkout_date)}</div>
@@ -270,7 +278,7 @@ function activityPage(e) {
   ${d.imperdibles?.length ? block('NO TE PIERDAS', sights(d.imperdibles)) : ''}
   ${d.recorrido ? block('EL RECORRIDO', html`<p class="pre">${d.recorrido}</p>`) : ''}
   ${d.curiosidad ? html`<aside class="fact"><small>¿SABÍAS QUE…?</small><p>${d.curiosidad}</p></aside>` : ''}
-  <section class="ours"><h2 class="h">NUESTRA VISITA <small class="st ${e.status}">${LABEL[e.status] || e.status}</small></h2>
+  <section class="ours"><h2 class="h">NUESTRA VISITA <small class="st ${e.status}">${LABEL[e.status] || e.status}</small></h2>${pagoTag(e.id)}
   <div class="clock ${be || e.ends ? '' : 'one'}"><div><small>${e.starts ? 'EMPIEZA' : 'MOMENTO'}</small><strong>${e.starts || e.part || 'A definir'}</strong><small>${D.weekday(e.day)} ${D.dayMonth(e.day)}</small></div>${be ? html`<i></i><div><small>LLEGAR A LAS</small><strong>${D.localTime(e.tz, be)}</strong><small>${d.anticipacion_de ? `lo pide ${d.anticipacion_de}` : 'recomendación de la app'}</small></div>` : e.ends ? html`<i></i><div><small>TERMINA</small><strong>${e.ends}</strong></div>` : ''}</div>
   ${d.visita ? html`<p>${d.visita}</p>` : ''}${specs([['Idioma', d.idioma], ['Van', d.participantes], ['Termina en', d.termina], ['Salir del alojamiento', d.salida_alojamiento], ['Con', e.provider]])}${d.notas ? html`<p class="pre">${d.notas}</p>` : ''}</section>
   ${e.place ? block(d.encuentro ? 'PUNTO DE ENCUENTRO' : 'DÓNDE QUEDA', html`<p>${d.encuentro || d.direccion || e.place}</p>${point(e, e.place)}`) : ''}
