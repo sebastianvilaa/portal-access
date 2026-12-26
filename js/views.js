@@ -10,7 +10,7 @@ import { fechas } from './plan.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
-const tickets = () => L.withoutCopies(S.documents);
+const tickets = () => L.originals(S.documents);
 export const has = n => L.feature(me(), settings(), n);
 export const admin = () => me()?.role === 'admin';
 export const pays = () => L.money(me()?.role);
@@ -83,9 +83,9 @@ export function tasksPage(q) {
   ${old.length && !kind ? html`<details class="fold"><summary>Ya resueltos<small>${old.length}</small></summary>${old.map(taskRow)}</details>` : ''}</div>`;
 }
 /** Detalle de un pendiente, para la hoja que se abre al tocarlo. */
-export function taskSheet(t) {
+export function taskSheet(t, r) {
   const x = S.expenses.find(e => e.id === t.expense_id), alt = t.key?.startsWith('elegir:') ? S.lodgings.filter(l => l.city_id === t.city_id && l.status !== 'cancelado') : [];
-  return html`<p><span class="kind ${t.kind}">${TIPO[t.kind]}</span> ${AREAS[t.area]}</p>${x ? html`<p class="lead">${fmt(x.amount, x.currency)}</p>` : ''}${t.detail ? html`<p>${t.detail}</p>` : ''}${t.on_site ? html`<p class="dim">Se resuelve en destino. No genera avisos.</p>` : ''}
+  return html`<p><span class="kind ${t.kind}">${TIPO[t.kind]}</span> ${AREAS[t.area]}</p>${x ? html`<p class="lead">${usd(L.value(x, r?.rates))}${own(x) ? html` <small class="dim">${own(x)}</small>` : ''}</p>` : ''}${t.detail ? html`<p>${t.detail}</p>` : ''}${t.on_site ? html`<p class="dim">Se resuelve en destino. No genera avisos.</p>` : ''}
   <div class="row">${t.event_id ? html`<a class="btn ghost" href="#/evento/${t.event_id}">Ver la ficha</a>` : ''}${t.lodging_id ? html`<a class="btn ghost" href="#/alojamiento/${t.lodging_id}">Ver el alojamiento</a>` : ''}${alt.map(l => html`<a class="btn ghost" href="#/alojamiento/${l.id}">${l.name}</a>`)}${x ? html`<a class="btn ghost" href="#/mas/presupuesto${x.scope === 'solo' ? '?tramo=solo' : ''}">Ver en Presupuesto</a>` : ''}</div>`;
 }
 /** Lo que falta de una ficha, para quien administra. */
@@ -326,16 +326,15 @@ export function docList({ tipo = '', evento = '', texto = '' } = {}) {
     : empty(words.length ? 'Sin resultados' : 'No hay documentos', words.length ? 'Probá con otra palabra.' : 'Los que tengas habilitados aparecen acá.');
 }
 function docRow(r) {
-  const d = r.docs[0], many = r.docs.length > 1, info = [r.event && whenOf(r.event), !many && d.passenger, many && `${r.docs.length} pasajeros`, r.kind !== 'pasaje' && KIND[r.kind], r.docs.some(x => x.has_prices) && 'con importes', r.docs.some(x => !x.path) && 'archivo sin subir'].filter(Boolean).join(' · '), body = html`${icon(r.kind === 'pasaje' ? 'ticket' : 'folder', 'lime')}<span><b>${r.title}</b><small>${info}</small></span>`;
+  const d = r.docs[0], many = r.docs.length > 1, info = [r.event && whenOf(r.event), !many && d.passenger, many && `${r.docs.length} pasajeros`, r.kind !== 'pasaje' && KIND[r.kind], r.docs.some(x => !x.path) && 'archivo sin subir'].filter(Boolean).join(' · '), body = html`${icon(r.kind === 'pasaje' ? 'ticket' : 'folder', 'lime')}<span><b>${r.title}</b><small>${info}</small></span>`;
   return many ? html`<div class="doc-many"><div class="line doc">${body}</div>${people(r.docs)}</div>` : html`<a class="line doc" href="#/doc/${d.id}">${body}${icon('next')}</a>`;
 }
 export function docPage(id) {
   const d = S.documents.find(x => x.id === id); if (!d) return gone();
-  const others = d.event_id ? (d.has_prices ? tickets() : S.documents.filter(x => !x.has_prices)).filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
-  const copy = d.has_prices && S.documents.find(x => x.source === L.COPY && x.event_id === d.event_id && x.passenger === d.passenger);
+  const others = d.event_id ? tickets().filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
   return html`${head(d.kind.toUpperCase(), d.passenger || '', true, admin() ? html`<button class="round" data-act="edit-doc" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<div class="pad"><p class="lead">${d.title}</p>
   ${others.length > 1 ? html`<div class="pills">${others.map(o => html`<a href="#/doc/${o.id}" data-replace aria-current="${String(o.id === id)}">${o.passenger}</a>`)}</div>` : ''}
-  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} ${d.source === L.COPY ? 'Guardar copia' : 'Guardar original'}</button>${copy ? html`<a class="btn ghost" href="#/doc/${copy.id}" data-replace>Ver sin importes</a>` : ''}</div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
+  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} Guardar original</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
 }
 
 // ---------- Más ----------
@@ -411,19 +410,35 @@ function after() { return html`<section class="cover short">${front()}<div class
 
 // ---------- Presupuesto ----------
 const fmt = (n, c) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: c, currencyDisplay: 'code' }).format(n);
+/** «≈» marca todo lo que no es un débito real ni un precio en dólares. */
+const usd = v => v.usd == null ? (v.falta ? 'Falta el importe' : 'Sin cotización') : `${v.approx ? '≈ ' : ''}${fmt(v.usd, 'USD')}`;
+const net = x => Number(x.amount) - Number(x.refunded || 0);
+/** El importe original, cuando agrega algo al que ya se muestra en dólares. */
+const own = x => x.amount == null || (x.currency === 'USD' && (x.usd_charged == null || Number(x.usd_charged) === Number(x.amount))) ? '' : fmt(net(x), x.currency);
+const owns = o => Object.entries(o).map(([c, n]) => fmt(n, c)).join(' · ');
+const inUsd = s => s.n && s.n === s.faltan.length + s.sinCotizacion.length ? '—' : `${s.approx ? '≈ ' : ''}${fmt(s.usd, 'USD')}`;
+const onlyUsd = o => Object.keys(o).every(c => c === 'USD');
+const STATE = { pagado: 'pagado', pendiente: 'pendiente de cobro', estimado: 'estimado' };
 export function budget(q, r) {
   if (!pays()) return gone();
-  const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), t = L.totals(l), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative);
-  const ref = s => live.filter(e => s.includes(e.status)).reduce((a, e) => { const v = L.usd(e, r?.rates); return v == null ? { ...a, miss: a.miss + 1 } : { ...a, v: a.v + v }; }, { v: 0, miss: 0 }), all = ref(['pagado', 'pendiente', 'estimado']);
-  const bars = (key, name) => { const g = {}; for (const e of live) { const v = L.usd(e, r?.rates); if (v != null) g[name(e[key])] = (g[name(e[key])] || 0) + v; } const e = Object.entries(g).sort((a, c) => c[1] - a[1]), mx = e[0]?.[1] || 1; return e.map(([k, v]) => html`<div class="bar"><span>${k}</span><i style="--w:${(v / mx * 100).toFixed(1)}%"></i><b>${Math.round(v).toLocaleString('es-AR')}</b></div>`); };
-  const due = live.filter(e => e.status === 'pendiente' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
+  const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative);
+  const of = (...s) => L.sum(live.filter(e => s.includes(e.status)), r?.rates), all = L.sum(live, r?.rates), paid = of('pagado'), left = of('pendiente', 'estimado');
+  const total = (cls, name, s, extra = '') => html`<section class="total ${cls}"><small>${name}</small><strong>${inUsd(s)}</strong>${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}${extra}</section>`;
+  const part = (name, s) => s.n ? html`<div class="kv"><dt>${name}</dt><dd>${inUsd(s)}${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}</dd></div>` : '';
+  const bars = (key, name) => { const names = [...new Set(live.map(e => name(e[key])))], rows = names.map(k => [k, L.sum(live.filter(e => name(e[key]) === k), r?.rates)]).sort((a, c) => c[1].usd - a[1].usd), mx = rows[0]?.[1].usd || 1;
+    return rows.map(([k, s]) => html`<div class="bar"><span>${k}</span><i style="--w:${(s.usd / mx * 100).toFixed(1)}%"></i><b>${s.approx ? '≈ ' : ''}${s.n === s.faltan.length + s.sinCotizacion.length ? '—' : Math.round(s.usd).toLocaleString('es-AR')}</b>${onlyUsd(s.own) && !s.faltan.length ? '' : html`<small class="own">${[onlyUsd(s.own) ? '' : owns(s.own), s.faltan.length && 'falta algún importe'].filter(Boolean).join(' · ')}</small>`}</div>`); };
+  const due = live.filter(e => e.status !== 'pagado' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
+  const row = e => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
   return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
-  ${[['pagado', 'PAGADO'], ['pendiente', 'PENDIENTE DE COBRO'], ['estimado', 'ESTIMADO']].map(([s, n]) => html`<section class="total ${s}"><small>${n}</small>${Object.entries(t[s]).map(([c, v]) => html`<strong>${fmt(v, c)}</strong>`)}${Object.keys(t[s]).length ? '' : html`<strong>—</strong>`}</section>`)}
-  <p class="dim">${r ? `Total de referencia: ${fmt(all.v, 'USD')}${all.miss ? ` (${all.miss} sin tipo de cambio)` : ''}, con el tipo del ${r.date}. No es el débito real.` : 'Sin tipo de cambio guardado: no se muestra un total en dólares.'}</p>
+  ${total('todo', 'COSTO TOTAL ESTIMADO', all)}
+  ${all.faltan.length ? html`<div class="alert"><b>El total todavía no incluye</b><p>${all.faltan.map(e => e.concept).join(', ')}.</p><small>Falta saber ${all.faltan.length === 1 ? 'su importe' : 'sus importes'}.</small></div>` : ''}
+  ${all.sinCotizacion.length ? html`<div class="alert"><b>Faltan cotizaciones</b><p>${all.sinCotizacion.length === 1 ? 'Hay 1 gasto' : `Hay ${all.sinCotizacion.length} gastos`} en otra moneda sin sumar a los totales. Se completa al conectarte.</p></div>` : ''}
+  ${total('pagado', 'YA PAGAMOS', paid)}${total('pendiente', 'FALTA PAGAR', left, left.n ? html`<dl>${part('Pendiente de cobro', of('pendiente'))}${part('Estimado', of('estimado'))}</dl>` : '')}
+  <p class="dim">${all.approx || !r ? html`<b>≈</b> es aproximado. ` : ''}${r ? html`Cotización del ${r.date}, de <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a>. ` : ''}Sin ese signo, es el débito real o un precio en dólares. Suma solo lo registrado acá.</p>
   ${b?.initial ? html`<dl>${fact('Presupuesto inicial', fmt(b.initial, b.currency))}</dl>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
-  ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)} · ${fmt(e.amount, e.currency)}</small></span></div>`)}` : ''}
-  ${r && live.length ? html`<h2 class="h">POR CATEGORÍA <small>USD de referencia</small></h2>${bars('category', x => x)}<h2 class="h">POR CIUDAD <small>USD de referencia</small></h2>${bars('city_id', x => city(x)?.name || 'General')}` : ''}
-  <h2 class="h">MOVIMIENTOS</h2>${l.map(e => html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer, e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${fmt(e.amount, e.currency)}<small>${e.status}</small></b></button>`)}</div>`;
+  ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)}</small></span><b class="amt">${usd(L.value(e, r?.rates))}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}</b></div>`)}` : ''}
+  ${live.length ? html`<h2 class="h">POR CIUDAD <small>en USD</small></h2>${bars('city_id', x => city(x)?.name || 'General')}<h2 class="h">POR CATEGORÍA <small>en USD</small></h2>${bars('category', x => x)}` : ''}
+  <h2 class="h">MOVIMIENTOS</h2>${l.length ? l.map(row) : empty('Todavía no hay gastos', 'Registralos con el botón +.')}</div>`;
 }
 
 // ---------- Administración ----------

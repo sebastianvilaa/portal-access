@@ -67,7 +67,7 @@ async function moreView(b, q) {
   if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
   if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
   if (b === 'misiones') return V.missions(); if (b === 'pintas') return V.pints(); if (b === 'bitacora') return V.journal();
-  if (b === 'presupuesto') { await Promise.race([loadRates(), new Promise(r => setTimeout(r, 1500))]); return V.budget(q, rates); }
+  if (b === 'presupuesto') { rates ||= (await kv.get('fx'))?.v; const had = rates, late = loadRates(); await Promise.race([late, new Promise(r => setTimeout(r, had ? 400 : 1500))]); const shown = rates; late.then(r => { if (r?.date !== shown?.date && route().p[1] === 'presupuesto') paint(); }); return V.budget(q, rates); }
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
@@ -175,9 +175,9 @@ async function uploadDocs() {
     if (known?.path) { r.repetidos++; continue; }
     const id = known?.id || uuid(), path = `docs/${id}.${ext}`, info = { path, mime: f.type, size: f.size };
     if (known) { await change({ op: 'update', table: 'documents', match: { id }, version: known.version, patch: info, path, blob: f }); r.subidos++; }
-    else { await change({ op: 'insert', table: 'documents', row: { id, kind: 'otro', scope: 'family', title: f.name.replace(/\.[^.]+$/, ''), sha256: h, has_prices: true, source: 'Carga desde la app', ...info }, path, blob: f }); r.nuevos++; }
+    else { await change({ op: 'insert', table: 'documents', row: { id, kind: 'otro', scope: 'solo', title: f.name.replace(/\.[^.]+$/, ''), sha256: h, has_prices: true, source: 'Carga desde la app', ...info }, path, blob: f }); r.nuevos++; }
   }
-  if (r.subidos + r.nuevos + r.repetidos) toast(`${r.subidos} vinculados, ${r.nuevos} nuevos (marcados “con importes” hasta que los revises), ${r.repetidos} repetidos.`);
+  if (r.subidos + r.nuevos + r.repetidos) toast(`${r.subidos} vinculados, ${r.nuevos} nuevos (los ves solo vos hasta que elijas «La familia» al editarlos), ${r.repetidos} repetidos.`);
 }
 async function uploadMedia() {
   let n = 0; const media = new Set(settings().media || []); let hero = settings().hero;
@@ -273,7 +273,7 @@ async function memories(camera) {
     closeSheet(); render(true); toast(bad ? `Se guardaron ${n - bad} fotos. ${bad} no se pudieron leer.` : `${n} fotos guardadas.`);
   };
 }
-const ROLES = [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar']];
+const ROLES = [['family', 'Familia, sin presupuesto'], ['budget', 'Familia y presupuesto familiar']];
 async function accounts(body) { const r = await call('/functions/v1/cuentas', { method: 'POST', body }); if (r.error) throw new Error(r.error); }
 /** Clave fácil de dictar y difícil de adivinar: tres grupos de letras y números que no se confunden entre sí. */
 const easyKey = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint32Array(12)); return [...r].map((n, i) => (i && i % 4 === 0 ? '-' : '') + a[n % a.length]).join(''); };
@@ -306,7 +306,7 @@ const F = {
     });
   },
   expense(e) { form(e ? 'Editar gasto' : 'Registrar gasto', [['concept', 'Concepto', 'text', true], ['amount', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur], ['status', 'Estado', 'select', ['pagado', 'pendiente', 'estimado']], ['category', 'Categoría', 'select', ['Transporte', 'Alojamiento', 'Comida', 'Actividades', 'Compras', 'Otros']], ['city_id', 'Ciudad', 'select', cities()], ['paid_on', 'Fecha de pago', 'date'], ['due_on', 'Fecha de cobro prevista', 'date'], ['payer', 'Quién pagó'], ['usd_charged', 'USD realmente debitados', 'number'], ['refunded', 'Reintegrado (misma moneda)', 'number'], ['alternative', 'Es una alternativa: no sumar', 'check'], ['notes', 'Notas', 'area'], ['photo', 'Foto del comprobante', 'photo']], e || { currency: 'EUR', status: 'pagado', paid_on: D.localDay(), city_id: here(), category: 'Comida' }, async o => { const x = await photo(o.photo); delete o.photo; o.refunded ||= 0; if (x.path) o.photo_path = x.path; await save('expenses', { ...o, scope: e?.scope || (location.hash.includes('tramo=solo') ? 'solo' : scopeOf(o.city_id)) }, e, x); }); },
-  doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['lodging_id', 'Alojamiento', 'select', [['', 'Ninguno'], ...S.lodgings.map(l => [l.id, l.name])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]], ['has_prices', 'Muestra importes: solo quien ve el presupuesto', 'check']], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
+  doc(d) { form('Documento', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['pasaje', 'reserva', 'entrada', 'recibo', 'asistencia', 'otro']], ['passenger', 'Pasajero'], ['city_id', 'Ciudad', 'select', cities()], ['event_id', 'Actividad', 'select', [['', 'Ninguna'], ...S.events.map(e => [e.id, `${e.title} · ${D.dayMonth(e.day)}`])]], ['lodging_id', 'Alojamiento', 'select', [['', 'Ninguno'], ...S.lodgings.map(l => [l.id, l.name])]], ['scope', 'Para', 'select', [['family', 'La familia'], ['solo', 'Solo yo']]]], d, o => save('documents', o, d), d.path && d.mime === 'application/pdf' ? html`<button type="button" class="btn ghost" data-act="mark-code" data-id="${d.id}">Marcar dónde está el código</button>` : ''); },
   receipt() { form('Agregar un comprobante', [['title', 'Qué es', 'text', true], ['photo', 'Foto', 'photo'], ['city_id', 'Ciudad', 'select', cities()]], { city_id: here() }, async o => { const x = await photo(o.photo); if (!x.path) throw Error('Falta la foto.'); done(await change({ op: 'insert', table: 'documents', row: { id: uuid(), title: o.title, city_id: o.city_id, kind: 'recibo', has_prices: true, scope: 'family', path: x.path, mime: 'image/jpeg', created_by: me().user_id }, ...x })); render(true); }); },
   reminder() { form('Recordatorio', [['title', 'Título (sin códigos ni importes)', 'text', true], ['day', 'Fecha', 'date', true], ['time', 'Hora', 'time', true], ['tz', 'Zona horaria', 'select', TZ()], ['who', 'Para', 'select', [['family', 'Toda la familia'], ['money', 'Quien ve el presupuesto'], ['solo', 'Solo yo']]]], { day: today(), tz: D.HOME_TZ }, o => save('reminders', { title: o.title, scope: o.who === 'solo' ? 'solo' : 'family', money: o.who === 'money', fires_at: D.instant(o.day, o.time, o.tz).toISOString() })); },
   /** Fecha límite y recordatorio. Con `fresh` crea un pendiente propio. */
@@ -317,7 +317,7 @@ const F = {
       if (t) await quick({ op: 'update', table: 'tasks', match: { id: t.id }, version: t.version, patch: { due_on: o.due_on, remind_at } });
       else await quick({ op: 'insert', table: 'tasks', row: { id: uuid(), state: 'abierta', scope: 'family', ...o, remind_at } });
       toast('Guardado.');
-    }, t ? html`<div class="task-info">${V.taskSheet(t)}</div>` : ''); if (t) { const f = $('#sheet .form'); f.before($('.task-info', f)); }
+    }, t ? html`<div class="task-info">${V.taskSheet(t, rates)}</div>` : ''); if (t) { const f = $('#sheet .form'); f.before($('.task-info', f)); }
   },
   /** Resolver una compra pregunta si además queda confirmada en el itinerario: en ese caso la base cierra el pendiente. */
   async taskDone(t) {
@@ -327,7 +327,7 @@ const F = {
     const d = sheet(t.title, html`<p>¿Ya está comprado o reservado? «${e.title}» pasa a confirmado en el itinerario y el pendiente queda en el historial.</p><div class="row"><button class="btn" data-v="1">Sí, confirmar</button><button class="btn ghost" data-v="0">Solo cerrar el pendiente</button></div>`);
     d.querySelectorAll('[data-v]').forEach(b => { b.onclick = async () => { closeSheet(); if (b.dataset.v === '0') return close(); await quick({ op: 'update', table: 'events', match: { id: e.id }, version: e.version, patch: { status: 'confirmado' } }); toast('Confirmado en el itinerario.'); }; });
   },
-  member(m) { form(m.display_name, [['display_name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin importes'], ['budget', 'Familia y presupuesto familiar'], ['admin', 'Administrador']]], ['access_from', 'No puede entrar antes del', 'date']], m, async o => { await db.update('members', { user_id: m.user_id }, o); await store.sync(); render(true); }); },
+  member(m) { form(m.display_name, [['display_name', 'Nombre', 'text', true], ['initials', 'Iniciales', 'text', true], ['role', 'Permiso', 'select', [['family', 'Familia, sin presupuesto'], ['budget', 'Familia y presupuesto familiar'], ['admin', 'Administrador']]], ['access_from', 'No puede entrar antes del', 'date']], m, async o => { await db.update('members', { user_id: m.user_id }, o); await store.sync(); render(true); }); },
   account() {
     form('Crear una cuenta', [['nombre', 'Nombre', 'text', true], ['iniciales', 'Iniciales', 'text', true], ['correo', 'Correo', 'email', true], ['clave', 'Clave para entrar', 'text', true], ['permiso', 'Qué puede ver', 'select', ROLES], ['desde', 'No puede entrar antes del', 'date']], { clave: easyKey() }, async o => {
       await accounts({ accion: 'crear', ...o }); await store.sync(); render(true); toast(`${o.nombre} ya tiene cuenta, todavía sin acceso.`, copyKey(o.correo, o.clave));
@@ -441,12 +441,13 @@ $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); 
 
 // ---------- Sesión ----------
 function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildren(); gate.hidden = false; $('#status').textContent = msg; document.title = 'Acceso privado'; }
-function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; newCover().then(greet).catch(() => false).then(go => go || render()); }
+function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; if (V.pays()) loadRates(); newCover().then(greet).catch(() => false).then(go => go || render()); }
 async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); await store.wipe(); gateOn(msg); } // la segunda vez, por si una sincronización en cola alcanzó a empezar
 const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
 /** Con “Mantener viaje descargado”, trae en silencio los archivos que falten. */
 let fetching = null;
 const keepDownloaded = () => fetching ||= (async () => {
+  if (V.pays()) loadRates(); // para que Presupuesto funcione sin conexión aunque no se haya abierto antes
   const st = await store.offlineState(); if (prefs.get().mantener === undefined && st.total && st.have >= st.total * 0.8) prefs.set({ mantener: true }); // ya lo había descargado
   if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
 })().catch(() => {}).finally(() => { fetching = null; });

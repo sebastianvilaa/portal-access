@@ -34,30 +34,37 @@ export function km(a, b) {
   return 12742 * Math.asin(Math.sqrt(x));
 }
 export const showKm = d => d < 1 ? `${Math.round(d * 100) * 10} m` : `${d.toFixed(1).replace('.', ',')} km`;
-/** Totales por estado y moneda. Las alternativas y los reintegros no inflan el total. */
-export function totals(expenses) {
-  const out = { pagado: {}, pendiente: {}, estimado: {} };
-  for (const x of expenses) if (!x.alternative) {
-    const v = Number(x.amount) - Number(x.refunded || 0);
-    out[x.status][x.currency] = Math.round(((out[x.status][x.currency] || 0) + v) * 100) / 100;
-  }
-  return out;
-}
 /** Convierte con un tipo de referencia; null si falta la moneda. rates: unidades por 1 USD. */
 export function convert(amount, from, to, rates) {
   const a = from === 'USD' ? 1 : rates?.[from], b = to === 'USD' ? 1 : rates?.[to];
   return a && b ? amount / a * b : null;
 }
-/** Valor de referencia en USD: usa el débito real si existe. */
-export function usd(x, rates) {
-  if (x.usd_charged != null) return Number(x.usd_charged) - (convert(Number(x.refunded || 0), x.currency, 'USD', rates) || 0);
-  return convert(Number(x.amount) - Number(x.refunded || 0), x.currency, 'USD', rates);
+/** Cuánto vale un gasto en USD, ya descontado lo reintegrado. El débito real manda; lo convertido y lo estimado es aproximado.
+ *  usd es null si falta el importe (falta: true) o la cotización de su moneda. */
+export function value(x, rates) {
+  const real = x.usd_charged != null, back = Number(x.refunded || 0), amount = Number(x.amount || 0);
+  if (!real && x.amount == null) return { usd: null, falta: true };
+  // Del débito se descuenta la misma proporción que se reintegró: no depende de la cotización de hoy.
+  if (real) return { usd: Number(x.usd_charged) * (amount ? Math.max(0, 1 - back / amount) : 1), real, approx: x.currency !== 'USD' && back > 0 && back < amount };
+  return { usd: convert(amount - back, x.currency, 'USD', rates), approx: x.currency !== 'USD' || x.status === 'estimado' };
+}
+/** Suma en USD y en cada moneda original. Las alternativas no cuentan; lo que no se puede sumar queda aparte. */
+export function sum(expenses, rates) {
+  const out = { usd: 0, approx: false, own: {}, n: 0, faltan: [], sinCotizacion: [] };
+  for (const x of expenses) if (!x.alternative) {
+    const v = value(x, rates); out.n++;
+    if (v.falta) { out.faltan.push(x); continue; }
+    if (x.amount != null) out.own[x.currency] = Math.round(((out.own[x.currency] || 0) + Number(x.amount) - Number(x.refunded || 0)) * 100) / 100;
+    if (v.usd == null) { out.sinCotizacion.push(x); continue; }
+    out.usd += v.usd; out.approx ||= v.approx;
+  }
+  out.usd = Math.round(out.usd * 100) / 100; return out;
 }
 export const feature = (me, settings, name) => me?.role === 'admin' || (me?.flags?.[name] ?? settings?.flags?.[name] ?? false);
 export const money = role => role === 'admin' || role === 'budget';
-/** Quien ve el original de un pasaje no necesita además su copia sin importes. */
+/** Las viejas copias sin importes siguen guardadas en la base, pero la app ofrece solo el original. */
 export const COPY = 'Copia sin importes';
-export const withoutCopies = docs => docs.filter(d => d.source !== COPY || !docs.some(o => o.has_prices && o.event_id === d.event_id && o.passenger === d.passenger));
+export const originals = docs => docs.filter(d => d.source !== COPY);
 
 /** Primero lo que vence antes; lo que no tiene fecha límite va por el día de la visita. */
 export const sortTasks = l => { const k = t => `${t.due_on || '9999'} ${t.kind === 'opcional' ? 1 : 0} ${t.day || '9999'} ${t.title}`; return [...l].sort((a, b) => k(a).localeCompare(k(b))); };

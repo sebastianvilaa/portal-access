@@ -1,5 +1,6 @@
 import { auth, db, files, Offline, ApiError } from './api.js';
 import { fotos } from './plan.js';
+import { originals } from './logic.js';
 // Todo lo privado vive en IndexedDB, separado por usuario, y se borra al salir. El service worker no lo toca.
 const NAME = 'portal-private';
 let conn;
@@ -64,7 +65,7 @@ async function pull() {
   const names = Object.keys(TABLES).filter(t => t !== 'members');
   const got = await Promise.all(names.map(t => db.list(t, TABLES[t]))); still(e0);
   const next = { ...blank(), members, at: new Date().toISOString() };
-  names.forEach((t, i) => { next[t] = got[i]; });
+  names.forEach((t, i) => { next[t] = got[i]; }); next.documents = originals(next.documents);
   // Un documento que dejó de estar permitido tampoco queda en el teléfono.
   const allowed = new Set(paths(next)), gone = new Set();
   for (const key of await tx('blobs', 'readonly', s => s.getAllKeys())) {
