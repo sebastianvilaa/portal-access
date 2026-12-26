@@ -136,7 +136,7 @@ test('descartar con motivo: no vuelve, salvo que el maestro cambie otra vez', as
 });
 test('la prosa no inventa contradicciones: fechas de compra, planes largos, precios de referencia y criterios', async () => {
   const antes = await huella(); cambia('- Confirmar equipaje', `- Decisión del 26/12/2039 a las 18:45: Isla del Faro queda como está. Criterio de la app para Ciudad Uno: las actividades elegidas figuran en Itinerario, aunque no estén reservadas, registrado el 27/12/2039.
-- Ciudad Uno, base acordada: 02/03 llegada y casco viejo; 04/03 desayuno 09:15, Isla del Faro 13:00, puerto 17:40 y cena 21:30; 05/03 salida 18:20.
+- Ciudad Uno, base acordada: 02/03 llegada y casco viejo; 04/03 desayuno 09:15, Isla del Faro 13:00, puerto 17:40 y cena 21:30; 04/03 paseo cancelado 10:15, almuerzo, Isla del Faro y cena; 05/03 salida 18:20.
 - Isla del Faro: encuentro 12:45 en el muelle, cancelación hasta 03/03 13:00, cierra 19:00. Otro tour a la isla, descartado por precio, USD 99,50. Isla del Faro, €80 de referencia para cuatro, Amex.
 - Confirmar equipaje`);
   await correr(); const l = await dif(); assert.deepEqual(l.filter(d => d.firme), []); assert.ok(l.length <= 2, JSON.stringify(l.map(d => [d.titulo, d.maestro, d.detalle]))); assert.equal(await huella(), antes);
