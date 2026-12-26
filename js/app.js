@@ -31,7 +31,7 @@ async function render(keep = false, back = false) {
   else if (a === 'idea') v = guia.ideaPage(b);
   else if (a === 'comer') v = guia.comerPage(b, q.get('dia'));
   else if (a === 'evento') v = V.eventPage(b);
-  else if (a === 'alojamiento') v = V.lodgingPage(b);
+  else if (a === 'alojamiento') v = V.lodgingPage(b, q.get('ver'));
   else if (a === 'elegir') v = V.choicePage(b, rates);
   else if (a === 'pendientes') v = V.tasksPage(q);
   else if (a === 'explorar') v = V.explore(q);

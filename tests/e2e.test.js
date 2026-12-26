@@ -588,3 +588,21 @@ test('pagado y falta pagar: marcas en la cronología y la ficha, para todos, sin
   await go(a, '#/ciudad/uno'); await a.waitForSelector('.tl li:has-text("Abadía") .pago.pagado'); assert.deepEqual(a.errs, []); await a.context().close();
   await pool.query(`delete from expenses where concept='Entradas Abadía'`); await pool.query('delete from events where id=$1', [E]); await pool.query(`update expenses set covers='{}'`);
 });
+test('indicaciones: en el transporte, en el alojamiento, en la guía, sin conexión y con permisos', async () => {
+  const V = '20000000-0000-4000-8000-000000000001', C = '20000000-0000-4000-8000-000000000004', casa = '10000000-0000-4000-8000-000000000001', guia = x => pool.query(`insert into guides(id,kind,position,title,body) values('mal','dia',9,'x',$1)`, [{ ciudad: 'uno', dia: '2040-03-02', resumen: 'x', oculto: true, bloques: [{ momento: 'noche', lugares: [{ nombre: 'x', ...x }] }] }]), det = async id => (await pool.query('select details from events where id=$1', [id])).rows[0].details, antes = await det(C);
+  await pool.query(`update lodgings set status='confirmado' where id=$1`, [casa]);
+  await pool.query(`update events set details = details || '{"indicaciones":{"ida":[{"resumen":"Sendero reservado"}]}}' where id=$1`, [C]);
+  await pool.query(`insert into guides(id,kind,position,title,body) values('dia-camino','dia',9,'Llegada','{"ciudad":"uno","dia":"2040-03-02","resumen":"Llegamos.","bloques":[{"momento":"noche","lugares":[{"nombre":"Al centro","texto":"En tranvía.","traslado":"${V}","parte":"llegada"}]}]}')`);
+  await assert.rejects(guia({ traslado: C }), /No existe el traslado/); await assert.rejects(guia({ traslado: V, parte: 'vuelta' }), /parte es/);
+  const p = await open('family', '2040-03-02T08:00:00Z'); await p.waitForSelector('#main .pad'); await go(p, '#/evento/' + V); let t = await text(p);
+  assert.match(t, /EN EL AEROPUERTO[\s\S]*carteles de conexiones[\s\S]*AL LLEGAR\s+En tranvía\s+45 min[\s\S]*Tranvía 9 hacia el Puerto\s+Sale frente[\s\S]*una por persona[\s\S]*también al bajar[\s\S]*En taxi[\s\S]*revisado el 02 ene de 2040/); assert.doesNotMatch(t, /puerta a puerta|No corresponde|CÓMO IR/);
+  await p.click('.indica summary:has-text("En taxi")'); assert.match(await text(p), /30 min, puerta a puerta/); await p.screenshot({ path: shots + '/indicaciones.png', fullPage: true });
+  await go(p, '#/ciudad/uno'); await p.click('.cama a:has-text("Check-in"):has-text("Casa Prueba")'); await p.waitForSelector('.caminos details[open]'); t = await text(p); assert.match(t, /Llegada, paso a paso\s+Vuelo de prueba · 45 min[\s\S]*Tranvía 9/); assert.doesNotMatch(t, /Salida, paso/); await p.screenshot({ path: shots + '/indicaciones-casa.png', fullPage: true });
+  await go(p, '#/alojamiento/' + casa); assert.equal(await p.$('.caminos details[open]'), null);
+  await go(p, '#/dia/uno/2040-03-02'); await p.click('.sitio summary:has-text("Al centro")'); await p.click('.sitio .btn:has-text("Cómo ir")'); await p.waitForSelector('#llegada .pasos');
+  assert.doesNotMatch((await stored(p)).txt, /Sendero reservado/); await p.evaluate(() => navigator.serviceWorker.ready); await p.context().setOffline(true); await p.reload(); await p.waitForSelector('#llegada .pasos'); assert.match(await text(p), /Tranvía 9/);
+  // Con dos reservas sin decidir, una línea por cada una; el camino aparece al tocarla.
+  await p.context().setOffline(false); await pool.query(`insert into lodgings(id,city_id,scope,name,status,checkin_date,checkout_date,details) values('10000000-0000-4000-8000-000000000009','uno','family','Casa Duda','alternativa','2040-03-02','2040-03-05','{}')`); await p.reload(); await p.waitForSelector('#llegada summary:has-text("Casa Duda")');
+  assert.match(await text(p), /AL LLEGAR\s+Casa Prueba\s+45 min[^\n]*\s+Casa Duda\s+No corresponde/); await p.click('#llegada summary:has-text("Casa Prueba")'); assert.match(await text(p), /Tranvía 9/); await pool.query(`delete from lodgings where name='Casa Duda'`);
+  assert.deepEqual(p.errs, []); await p.context().close(); await pool.query('update events set details=$2 where id=$1', [C, antes]); await pool.query(`delete from guides where id='dia-camino'`);
+});

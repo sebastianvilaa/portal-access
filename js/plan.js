@@ -6,7 +6,7 @@ import { agenda } from './flow.js';
  *
  * dia   body: { ciudad, dia, resumen, foto, estado: 'definido' | 'propuesta', recorrido: [lugar, …], bloques: [bloque, …] }
  *       bloque: { momento, titulo, nota, lugares: [lugar, …], cerca: [lugar, …], opciones: [lugar, …], consejos: [{ tipo, texto }], practico: [texto, …] }
- *       lugar: { evento: id } | { alojamiento: 'ingreso' | 'salida' } | { idea: id } | { nombre, texto, ver: [texto, …], duracion, lugar, estado, enlace, foto }
+ *       lugar: { evento: id } | { alojamiento: 'ingreso' | 'salida' } | { idea: id } | { nombre, texto, ver: [texto, …], duracion, lugar, estado, enlace, foto, traslado: id de evento, parte: 'ida' | 'viaje' | 'llegada' }
  * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace }
  *
  * comer body: { ciudad, momento: 'comer' | 'paso' | 'tomar' | 'ocasion', antojo, resumen, pedir: [texto, …], cerca, lugar, lat, lng, precio, puntaje, resenas, verificado, reserva, dias: [fecha, …], fotos, enlace }
