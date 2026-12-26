@@ -294,3 +294,4 @@ aside.fact p{margin-top:4px}
 
 /* La guía con letra ampliada */
 .estrecho .tl .mom{font-size:1.0625rem}.estrecho .tl>li>.sitio{grid-area:2/2}.estrecho .tl .extra>.sitio{grid-area:1/2}.estrecho .extra time{display:none}.angosto .dias-nav{flex-wrap:wrap}.angosto .puerta>.i:first-child{display:none}.angosto .fecha{font-size:min(2.125rem,12*var(--vw))}
+.sincro .dif{margin:10px 0}.sincro .dif summary{list-style:none;cursor:pointer}.sincro .dif summary::-webkit-details-marker{display:none}.sincro .dif b,.sincro .dif summary small{display:block}.sincro .dif p{margin:8px 0 0}.sincro .more>.dif{border:1px solid var(--line);border-left-width:5px}.sincro .more{margin:14px 0}.sincro>.btn{margin:6px 0 14px}.sincro .dif summary{padding:0}.sincro .dif p{margin-bottom:0}
