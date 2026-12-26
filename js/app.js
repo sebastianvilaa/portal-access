@@ -10,6 +10,7 @@ import * as fit from './fit.js';
 import { holdView } from './sitio.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
+import { choices } from './flow.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
 const main = $('#main'), gate = $('#gate'); fit.start();
@@ -31,6 +32,7 @@ async function render(keep = false, back = false) {
   else if (a === 'comer') v = guia.comerPage(b, q.get('dia'));
   else if (a === 'evento') v = V.eventPage(b);
   else if (a === 'alojamiento') v = V.lodgingPage(b, q.get('ver'));
+  else if (a === 'elegir') v = V.choicePage(b, rates);
   else if (a === 'pendientes') v = V.tasksPage(q);
   else if (a === 'explorar') v = V.explore(q);
   else if (a === 'lugar') v = V.placePage(b);
@@ -53,7 +55,7 @@ async function render(keep = false, back = false) {
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', comer: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
+  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', comer: 'viaje', evento: 'viaje', alojamiento: 'viaje', elegir: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
@@ -267,6 +269,8 @@ const today = () => { const p = V.now(); return p.day || D.localDay(); }, here =
 const ST = ['confirmado', 'planificado', 'opcional', 'libre', 'pendiente', 'cancelado'], TZ = () => [...new Set([D.HOME_TZ, ...S.cities.map(c => c.tz)])];
 const REVIEW = 'Elegí qué versión queda en Más › Viaje sin conexión.';
 const done = ok => toast(ok === 'conflicto' ? `Otra persona cambió esto antes. ${REVIEW}` : ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
+/** Elegir entre dos reservas cambia varias fichas a la vez: lo hace la base, todo o nada, y por eso necesita conexión. */
+async function bed(id, what, said) { await db.rpc('alojamiento_elegir', { p_id: id, p_accion: what }); await store.sync(); render(true); toast(said); }
 async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true); }
 async function photo(f) { if (!f) return {}; const path = `photos/${me().user_id}/${uuid()}.jpg`; return { path, blob: await shrink(f) }; }
 const quick = async o => { await store.quick(o, paint, () => toast('Un cambio no se pudo enviar. Revisalo en Más › Viaje sin conexión.')); render(true); };
@@ -335,6 +339,8 @@ const F = {
   },
   /** Resolver una compra pregunta si además queda confirmada en el itinerario: en ese caso la base cierra el pendiente. */
   async taskDone(t) {
+    if (t.key?.startsWith('elegir:')) { location.hash = '#/elegir/' + t.city_id; return; } // se resuelve eligiendo, no con un tilde
+    if (t.key?.startsWith('cancelar:')) return A['bed-done']({ id: t.lodging_id });
     const e = ['compra', 'opcional'].includes(t.kind) && find('events', t.event_id), state = v => { const x = find('tasks', t.id); return quick({ op: 'update', table: 'tasks', match: { id: x.id }, version: x.version, patch: { state: v } }); };
     const close = async () => { await state('resuelta'); toast('Resuelto. Queda en el historial.', { label: 'Deshacer', ms: 6000, run: () => state('abierta') }); };
     if (!e || e.status === 'confirmado') return close();
@@ -401,6 +407,12 @@ const A = {
   'new-memory': b => { const e = b.event && find('events', b.event); F.memory(entry('recuerdo', e ? { event_id: e.id, city_id: e.city_id || null, day: e.day <= today() ? e.day : today() } : {})); }, 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
   'new-receipt': () => F.receipt(), 'new-reminder': () => F.reminder(), 'link-member': () => F.link(), 'new-account': () => F.account(), 'new-key': b => F.newKey(V.person(b.id)), 'edit-member': b => F.member(V.person(b.id)), show: slides, nearby: b => nearby(b.city),
   'new-task': () => F.task(), task: b => F.task(find('tasks', b.id)), 'task-done': b => F.taskDone(find('tasks', b.id)), 'task-open': async b => { const t = find('tasks', b.id); await quick({ op: 'update', table: 'tasks', match: { id: t.id }, version: t.version, patch: { state: 'abierta' } }); toast('Volvió a la lista.'); },
+  'bed-pick': async b => {
+    const l = find('lodgings', b.id), rest = choices(S).find(g => g.opts.includes(l))?.opts.filter(x => x !== l).map(x => x.name).join(' y '); if (!rest) return;
+    if (await ask(`¿Te quedás con ${l.name}?`, `El itinerario pasa a mostrar solo ${l.name}. La reserva de ${rest} sigue activa: la cancelás vos, y la app te lo recuerda hasta que lo marques. Podés volver a decidir mientras no la canceles.`, 'Elegir')) await bed(l.id, 'elegir', 'Elegido. Ahora falta cancelar la otra reserva.');
+  },
+  'bed-done': async b => { const l = find('lodgings', b.id); if (await ask(`¿Ya cancelaste ${l.name}?`, 'Marcalo solo si te llegó la confirmación de la cancelación. La app no cancela la reserva. La ficha queda guardada como cancelada.', 'Sí, ya está')) { await bed(l.id, 'cancelada', 'Listo. Queda guardada como cancelada.'); if (location.hash.startsWith('#/elegir/')) location.replace('#/ciudad/' + l.city_id); } },
+  'bed-undo': async b => { await bed(b.id, 'reabrir', 'Vuelven a estar las dos para elegir.'); },
   'new-mission': () => form('Nueva misión', [['title', 'Misión', 'text', true], ['hint', 'Pista'], ['city_id', 'Ciudad', 'select', cities()], ['secret', 'Secreta hasta llegar a la ciudad', 'check']], {}, o => save('missions', { ...o, scope: scopeOf(o.city_id), position: 100 })),
   'edit-budget': b => { const x = S.budgets.find(y => y.scope === b.v); form('Presupuesto inicial', [['initial', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur]], x || { currency: 'USD' }, async o => { await change(x ? { op: 'update', table: 'budgets', match: { scope: b.v }, patch: o } : { op: 'insert', table: 'budgets', row: { scope: b.v, ...o } }); render(true); }); },
   'toggle-member': async b => { const m = V.person(b.id); if (!await ask(m.active ? '¿Quitar el acceso?' : '¿Habilitar el acceso?', m.active ? `${m.display_name} deja de ver el viaje. La copia sin conexión de su teléfono se borra la próxima vez que la app se conecte.` : `${m.display_name} va a poder ver el viaje ${m.access_from ? 'desde el ' + D.longDay(m.access_from) : 'desde ahora'}.`, m.active ? 'Quitar' : 'Habilitar')) return; await db.update('members', { user_id: b.id }, { active: !m.active }); await store.sync(); render(true); },

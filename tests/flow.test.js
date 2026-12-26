@@ -20,7 +20,7 @@ const names = l => l.map(r => r.s ? `${r.s.type} ${r.s.l.id}` : (r.lands ? 'lleg
 test('cada ciudad muestra llegada, ingreso, planes, salida y transporte siguiente', () => {
   assert.deepEqual(names(F.agenda(all, { city: 'A' })), ['ida', 'in casa A', 'museo', 'out casa A', 'A-B']);
   assert.deepEqual(names(F.agenda(all, { city: 'B' })), ['A-B', 'in casa B', 'valija', 'out casa B', 'B-C', 'vuelta']);
-  assert.deepEqual(names(F.agenda(all, { city: 'C' })), ['B-C', 'in casa C', 'in otra C', 'out casa C', 'out otra C', 'vuelta sola']);
+  assert.deepEqual(names(F.agenda(all, { city: 'C' })), ['B-C', 'in casa C', 'out casa C', 'vuelta sola']);
 });
 test('el transporte es el mismo registro en las dos ciudades y una sola vez por día', () => {
   const at = c => F.agenda(all, { city: c }).find(r => r.e?.id === 'A-B').e; assert.equal(at('A'), at('B'));
@@ -59,5 +59,19 @@ test('indicaciones: valen mientras el alojamiento siga vigente y llegan a su fic
   const e = ev('x', 'B', 'tren', '2040-06-05', '10:00', { details: { indicaciones: { ida: { alojamiento: 'casa A', resumen: 'uno' }, llegada: [{ alojamiento: 'casa B', resumen: 'dos' }, { alojamiento: 'vieja', resumen: 'tres' }, { resumen: 'general' }] } } }), que = l => l.map(x => x.resumen);
   assert.deepEqual(que(F.caminos(e, 'ida', lodgings)), ['uno']); assert.deepEqual(que(F.caminos(e, 'llegada', lodgings)), ['dos', 'general']); assert.deepEqual(F.caminos(e, 'viaje', lodgings), []); assert.deepEqual(F.caminos(events[0], 'ida', lodgings), []);
   const casa = id => lodgings.find(l => l.id === id), en = (id, p, l = [e]) => F.deAlojamiento(casa(id), p, l).map(x => que(x.l));
-  assert.deepEqual(en('casa B', 'llegada'), [['dos']]); assert.deepEqual(en('casa A', 'ida'), [['uno']]); assert.deepEqual(en('vieja', 'llegada'), []); assert.deepEqual(en('casa B', 'llegada', [{ ...e, status: 'cancelado' }]), []);
+  assert.deepEqual(en('casa B', 'llegada'), [['dos']]); assert.deepEqual(en('casa A', 'ida'), [['uno']]); assert.deepEqual(en('vieja', 'llegada'), []); assert.deepEqual(F.caminos(e, 'llegada', [{ ...casa('casa B'), status: 'alternativa', details: { descartada: {} } }]).length, 1); assert.deepEqual(en('casa B', 'llegada', [{ ...e, status: 'cancelado' }]), []);
+});
+test('dos reservas para las mismas noches: una fila con las dos opciones, y ninguna salida calculada', () => {
+  const put = f => ({ ...all, lodgings: lodgings.map(f) }), g = F.choices(all); assert.deepEqual(g.map(x => [x.city.id, x.opts.map(l => l.id)]), [['C', ['casa C', 'otra C']]]); assert.deepEqual(F.choices(family), []);
+  const inn = stay(all, 'in', 'casa C'), out = stay(all, 'out', 'casa C'); assert.deepEqual([inn.opts.length, inn.time, out.opts.length], [2, '16:00', 2]); assert.equal(stay(all, 'in', 'otra C'), undefined);
+  assert.equal(F.base(events.at(-1), all), null); assert.ok(out.next.every(n => n.leave === null));
+  // Elegida una, la otra sale del itinerario aunque su reserva siga activa.
+  const done = put(l => l.id === 'otra C' ? { ...l, details: { descartada: { por: 'casa C' } } } : l); assert.deepEqual(F.choices(done), []); assert.equal(stay(done, 'in', 'casa C').opts, undefined); assert.equal(stay(done, 'in', 'otra C'), undefined); assert.equal(F.base(events.at(-1), done).id, 'casa C');
+  // Noches seguidas en dos lugares no son una elección.
+  assert.deepEqual(F.choices(put(l => l.id === 'casa C' ? { ...l, checkout_date: '2040-06-09' } : l.id === 'otra C' ? { ...l, checkin_date: '2040-06-09' } : l)), []);
+});
+test('plazo: manda lo que vence primero, en hora del lugar; sin dato no se inventa', () => {
+  const l = { id: 'x', details: { cancela_gratis: '2040-05-18T15:00' } }, cobro = { covers: ['x'], due_on: '2040-05-10', status: 'pendiente' };
+  assert.equal(F.limits(l, 'Europe/Madrid')[0].at.toISOString(), '2040-05-18T13:00:00.000Z'); assert.deepEqual(F.limits(l, 'Europe/Madrid', [cobro]).map(x => [x.type, x.day]), [['cobro', '2040-05-09'], ['cancela', '2040-05-18']]);
+  assert.equal(F.limits(l, 'Europe/Madrid', [{ ...cobro, status: 'pagado' }]).length, 1); assert.equal(F.limits({ id: 'x', details: { cancela_gratis: '2040-05-18' } }, 'Europe/Madrid')[0].time, '23:59'); assert.deepEqual(F.limits({ id: 'y' }, 'Europe/Madrid', [cobro]), []);
 });

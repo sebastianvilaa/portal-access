@@ -4,7 +4,7 @@ import * as D from './dates.js';
 import * as L from './logic.js';
 import * as P from './plan.js';
 import { S } from './store.js';
-import { pic, city, gmap, head, shots, credit, planRow, stayRow, gone, bullets, specs, site, dot, cover, spot, lodgeCard, momento } from './views.js';
+import { pic, city, gmap, head, shots, credit, planRow, stayRow, gone, bullets, specs, site, dot, cover, spot, beds, momento } from './views.js';
 
 const NOMBRE = { manana: 'Mañana', mediodia: 'Mediodía', tarde: 'Tarde', atardecer: 'Atardecer', noche: 'Noche' };
 const CONSEJO = { comer: 'fork', tomar: 'pint', clima: 'cloud', foto: 'cam', compras: 'bag', viaje: 'train', horario: 'clock' };
@@ -60,7 +60,7 @@ export function dayPage(id, day) {
   return html`${head(c.name.toUpperCase(), nth > 0 && nth <= L.cityDays(c) ? `DÍA ${String(nth).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO')}
     <div class="pad guia"><header class="intro"><p class="fecha">${D.weekday(day)} <em>${D.dayMonth(day)}</em></p><h2>${g?.title || titulo(c, day, blocks.flatMap(b => b.items).map(x => x.row).filter(Boolean))}</h2>${g ? html`<p>${g.body.resumen}</p>` : ''}${g?.body.estado === 'propuesta' ? html`<p class="dim">Propuesta, todavía abierta a cambios.</p>` : ''}</header>
     ${blocks.length ? html`<ol class="tl dia">${blocks.map(bloque)}</ol>` : html`<div class="empty"><strong>Todavía sin planificar</strong><p>${P.ideas(S, c.id).length ? html`Hay ideas para este destino. <a href="#/ciudad/${c.id}?ver=alternativas">Verlas</a>` : 'Tiempo libre para recorrer.'}</p></div>`}
-    ${paseo ? html`<a class="btn ghost" href="${paseo}" target="_blank" rel="noopener">${icon('route')} Recorrido en Google Maps</a>` : ''}${mesa(c, day)}${bed.map(lodgeCard)}
+    ${paseo ? html`<a class="btn ghost" href="${paseo}" target="_blank" rel="noopener">${icon('route')} Recorrido en Google Maps</a>` : ''}${mesa(c, day)}${beds(bed)}
     <nav class="dias-nav" aria-label="Otros días">${near(l[i - 1], 'Día anterior', '')}${near(l[i + 1], 'Día siguiente', 'sig')}</nav>${creditos(citas)}</div>`;
 }
 

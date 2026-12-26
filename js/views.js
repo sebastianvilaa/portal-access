@@ -36,7 +36,7 @@ const moneda = id => { const s = pago(id); return s ? html` <span class="pago ${
 /** En la ficha va también con palabras. */
 const pagoTag = id => { const s = pago(id); return s ? html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>` : ''; };
 /** Qué significa cada ícono, solo con los que aparecen en esa lista. */
-const pagoKey = rows => { const l = Object.keys(PAGO).filter(k => rows.some(r => pago(r.e?.id || r.s.type === 'in' && r.s.l.id) === k)); return l.length ? html`<p class="pago-key">${l.map(s => html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>`)}</p>` : ''; };
+const pagoKey = rows => { const l = Object.keys(PAGO).filter(k => rows.some(r => pago(r.e?.id || r.s.type === 'in' && !r.s.opts && r.s.l.id) === k)); return l.length ? html`<p class="pago-key">${l.map(s => html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>`)}</p>` : ''; };
 export const chip = s => html`<span class="chip ${s}">${LABEL[s] || s}</span>`;
 /** Avisos ya vencidos: los recordatorios sueltos y los de pendientes que siguen abiertos. */
 export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: t.title, fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date()).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
@@ -62,10 +62,52 @@ function before(p) {
     <div class="cover-top">${brand()}${user()}</div>
     <div class="count"><p>${p.days === 1 ? 'FALTA' : 'FALTAN'}</p><strong data-count="${p.days}">${p.days}</strong><em>${p.days === 1 ? 'DÍA' : 'DÍAS'}</em>
       <div class="start">${icon('plane', 'ring')}<span>INICIO DEL VIAJE<b>${D.dayMonth(p.start)} ${p.start.slice(0, 4)}</b></span></div></div></section>
-  ${seeking()}<a class="first" href="#/ciudad/${first.id}"><span><small>PRIMER DESTINO</small><strong>${dot(first.name.toUpperCase())}</strong><small class="dates">${D.range(first.arrives, first.departs)} &nbsp;·&nbsp; ${nights} NOCHES</small></span>${icon('arrow', 'ring big')}</a>
+  ${seeking()}${deciding()}<a class="first" href="#/ciudad/${first.id}"><span><small>PRIMER DESTINO</small><strong>${dot(first.name.toUpperCase())}</strong><small class="dates">${D.range(first.arrives, first.departs)} &nbsp;·&nbsp; ${nights} NOCHES</small></span>${icon('arrow', 'ring big')}</a>
   <div class="rail" tabindex="0" aria-label="Destinos">${rest.map(c => html`<a class="card" href="#/ciudad/${c.id}">${cover(c)}<span><strong>${c.short}</strong><small>${D.range(c.arrives, c.departs)}</small></span></a>`)}</div>
   <div class="pad">${pending()}${facts.length ? html`<section class="facts" aria-label="Curiosidades"><div class="fact-row" tabindex="0">${facts.map(f => { const c = city(f.body.ciudad); return html`<article class="fact"><small>¿SABÍAS QUE…?${c ? ` · ${c.name.toUpperCase()}` : ''}</small><p>${f.body.texto}</p><div>${c ? html`<a href="#/ciudad/${c.id}">Conocer ${c.name}</a>` : ''}${f.source ? html`<a href="${f.source}" target="_blank" rel="noopener">Fuente</a>` : ''}</div></article>`; })}</div>${facts.length > 1 ? html`<div class="fact-nav"><button class="round bare" data-act="fact-pause" aria-label="Pausar">${icon('pause')}</button><span id="fact-n">1 de ${facts.length}</span></div>` : ''}</section>` : ''}</div>`;
 }
+// ---------- Dos reservas, una elección ----------
+/** «Casa o Hotel», y «u» delante de un nombre que suena con o. */
+const either = l => l.map((x, i) => html`${i ? html` <em>${/^h?[oó]/i.test(x.name) ? 'u' : 'o'}</em> ` : ''}${x.name}`);
+const where2 = l => { const t = `${l.details?.enlace || ''} ${l.name} ${l.details?.unidad || ''} ${l.contact || ''}`; return /airbnb/i.test(t) ? 'en Airbnb' : /booking\.com/i.test(t) ? 'en Booking' : 'donde la reservaste'; };
+const limitsOf = l => F.limits(l, city(l.city_id)?.tz, S.expenses);
+/** Una fecha límite, siempre en hora del lugar. Antes de viajar suma la de casa, que es donde se decide. */
+const until = x => { const c = city(x.l.city_id), home = settings().home_tz || D.HOME_TZ, d = D.localDay(home, x.at); return x.type === 'cobro' ? D.dateText(x.day) : html`${D.dateText(x.day)} a las ${x.time}, hora de ${c.name}${now().name === 'antes' ? html` (${d === x.day ? '' : `${D.dateText(d)}, `}${D.localTime(home, x.at)} en Argentina)` : ''}`; };
+/** El plazo de una elección es el primero que vence de cualquiera de las reservas, o la fecha anterior que se haya puesto a mano en Pendientes. */
+function deadline(opts) {
+  const key = opts.length > 1 ? `elegir:${opts[0].city_id}:${opts.map(l => l.checkin_date).sort()[0]}` : 'cancelar:' + opts[0].id, first = opts.flatMap(limitsOf).sort((a, b) => a.at - b.at)[0], t = S.tasks.find(t => t.key === key), own = t?.due_set && t.due_on && (!first || t.due_on < first.day);
+  return own ? { day: t.due_on, text: D.dateText(t.due_on), why: 'Es la fecha que pusiste en Pendientes.' }
+    : first ? { day: first.day, at: first.at, text: until(first), why: first.type === 'cobro' ? `El ${D.dateText(first.cobro)} se cobra ${first.l.name}.` : `Ahí vence la cancelación gratuita de ${first.l.name}.` } : null;
+}
+/** Lo que hay que decidir o cancelar, de lo más urgente a lo menos. Solo para quien administra y mientras no haya pasado la estadía. */
+function decisions() {
+  if (!admin()) return []; const today = dayNow(), ahead = l => l.checkout_date > today;
+  return [...F.choices(S).filter(g => g.opts.some(ahead)).map(g => ({ c: g.city, opts: g.opts, end: deadline(g.opts) })),
+    ...S.lodgings.filter(l => F.dropped(l) && ahead(l)).map(l => ({ c: city(l.city_id), drop: l, end: deadline([l]) }))].sort((a, b) => (a.end?.day || '9').localeCompare(b.end?.day || '9'));
+}
+const daysLeft = end => { const n = D.daysBetween(dayNow(), end.day); return n < 0 || end.at && end.at < new Date() && !forced() ? 'Plazo vencido' : n === 0 ? 'Es hoy' : n === 1 ? 'Falta 1 día' : `Faltan ${n} días`; };
+/** Aviso grande de Inicio. Cambia de color en las últimas dos semanas. */
+function deciding() {
+  const l = decisions(); return l.length ? html`<section class="decide" aria-label="Hay que decidir">${l.map(x => html`<a class="${x.end && D.daysBetween(dayNow(), x.end.day) <= 14 ? 'ya' : ''}" href="#/elegir/${x.c.id}"><span><small>${x.drop ? 'FALTA CANCELAR' : 'HAY QUE DECIDIR'} · ${x.c.name.toUpperCase()}</small><strong>${x.drop ? x.drop.name : either(x.opts)}</strong>${x.end ? html`<b>Hasta el ${D.dateText(x.end.day)} · ${daysLeft(x.end)}</b>` : html`<b>Sin fecha límite cargada</b>`}</span>${icon('next')}</a>`)}</section>` : '';
+}
+/** Los alojamientos de una lista: los que están sin decidir van juntos, en una sola tarjeta. */
+export const beds = l => { const g = F.choices(S).filter(g => g.opts.some(x => l.includes(x))); return html`${g.map(({ city: c, opts }) => { const end = admin() && deadline(opts); return html`<a class="lodge pick" href="#/elegir/${c.id}"><i>${icon('bed')}</i><span><strong>${admin() ? 'Elegir alojamiento' : 'Alojamiento por definir'}</strong><small>${either(opts)}</small>${end ? html`<small class="hot">Hasta el ${D.dateText(end.day)}</small>` : ''}</span>${icon('next')}</a>`; })}${l.filter(x => !F.dropped(x) && !g.some(y => y.opts.includes(x))).map(lodgeCard)}`; };
+/** Las opciones, una debajo de la otra, con lo que cambia entre ellas. */
+export function choicePage(id, r) {
+  const c = city(id), g = c && F.choices(S).find(x => x.city === c), out = c ? S.lodgings.filter(l => l.city_id === id && F.dropped(l)) : []; if (!g && !out.length) return c ? cityPage(id) : gone();
+  const card = l => { const d = l.details || {}, p = shots(l)[0] || stand(l), x = pays() && S.expenses.find(e => e.covers?.includes(l.id)), v = x && L.value(x, r?.rates), free = limitsOf(l).find(y => y.type === 'cancela');
+    return html`<article class="opt"><a class="opt-top" href="#/alojamiento/${l.id}">${p ? pic(p.path, '', '', p.pos) : ''}<span><strong>${l.name}</strong><small>${d.unidad || ''}</small></span>${icon('next')}</a>
+    <dl>${x ? fact('Precio', html`${usd(v)}${own(x) ? html` <span class="own">${own(x)}</span>` : ''}`) : ''}${x && x.due_on && x.status !== 'pagado' ? fact('Se cobra', `el ${D.dateText(x.due_on)}`) : x?.status === 'pagado' ? fact('Pago', 'Ya está pagado') : ''}${fact('Zona', d.zona)}${fact('Cama', d.camas)}${fact('Baño', d.banos)}${fact('Entrada', l.checkin_time)}${fact('Salida', l.checkout_time)}${admin() ? fact('Cancelar gratis', free ? html`Hasta el ${until(free)}` : 'No tengo cargado el límite de esta reserva') : ''}</dl>
+    ${admin() ? html`<button class="btn" data-act="bed-pick" data-id="${l.id}">Me quedo con ${l.name}</button>` : ''}</article>`; };
+  const end = g && admin() && deadline(g.opts);
+  return html`${head(g ? 'ELEGIR ALOJAMIENTO' : 'FALTA CANCELAR', c.name)}<div class="pad">
+  ${end ? html`<div class="alert"><b>Hay que decidir hasta el ${end.text}</b><p>${end.why} ${daysLeft(end)}.</p></div>` : ''}
+  ${g ? html`<p>${g.opts.length} reservas para las mismas noches: va una sola.${admin() ? ' Al elegir, la otra sale del itinerario, pero la reserva la cancelás vos.' : ''}</p>${g.opts.map((l, i) => html`${i ? html`<p class="or" aria-hidden="true">O</p>` : ''}${card(l)}`)}` : ''}${out.map(dropNote)}</div>`;
+}
+/** La que no se eligió: qué falta hacer, y cómo volver atrás. */
+const dropNote = l => { const end = deadline([l]), by = S.lodgings.find(x => x.id === l.details.descartada.por); return admin() ? html`<div class="alert"><b>La reserva de ${l.name} sigue activa</b><p>${by ? `Elegiste ${by.name}. ` : ''}Cancelala vos ${where2(l)}${end ? html` hasta el ${end.text}. ${end.why} ${daysLeft(end)}.` : '. No tengo cargada la fecha límite.'}</p>
+  <div class="row">${/^https:/.test(l.details.enlace || '') ? site(l.details.enlace) : ''}<button class="btn" data-act="bed-done" data-id="${l.id}">Ya la cancelé</button><button class="btn ghost" data-act="bed-undo" data-id="${l.id}">Volver a decidir</button></div></div>` : ''; };
+
 // ---------- Pendientes ----------
 export const AREAS = { transportes: 'Transportes', excursiones: 'Excursiones', alojamientos: 'Alojamientos', documentacion: 'Documentación', pagos: 'Pagos' };
 export const TIPO = { compra: 'Compra', decision: 'Decisión', confirmacion: 'A confirmar', pago: 'Pago', gestion: 'Trámite', opcional: 'Opcional' };
@@ -74,12 +116,13 @@ const dayNow = () => forced() || D.localDay(settings().home_tz || D.HOME_TZ);
 /** No se muestra lo que ya perdió su ficha ni lo recién confirmado sin conexión: la base lo cierra al sincronizar. */
 const alive = t => (!t.event_id || S.events.some(e => e.id === t.event_id && !(e.status === 'confirmado' && ['compra', 'decision'].includes(t.kind)))) && (!t.lodging_id || S.lodgings.some(l => l.id === t.lodging_id)) && (!t.expense_id || S.expenses.some(e => e.id === t.expense_id));
 export const tasks = () => L.sortTasks(S.tasks.filter(t => t.state === 'abierta' && alive(t)));
-const due = t => { if (!t.due_on) return ''; const n = D.daysBetween(dayNow(), t.due_on), d = D.dayMonth(t.due_on).toLowerCase(); return n < 0 ? html`<em class="hot">Venció el ${d}</em>` : n === 0 ? html`<em class="hot">Vence hoy</em>` : html`<em class="${n <= 14 ? 'hot' : ''}">Antes del ${d}</em>`; };
+const isBed = t => /^(elegir|cancelar):/.test(t.key || '');
+const due = t => { if (!t.due_on) return ''; const n = D.daysBetween(dayNow(), t.due_on), d = D.dayMonth(t.due_on).toLowerCase(); return n < 0 ? html`<em class="hot">Venció el ${d}</em>` : n === 0 ? html`<em class="hot">Vence hoy</em>` : html`<em class="${n <= 14 ? 'hot' : ''}">${isBed(t) ? 'Hasta el' : 'Antes del'} ${d}</em>`; };
 const taskRow = t => { const done = t.state === 'resuelta', c = city(t.city_id); return html`<div class="line task ${done ? 'ok' : ''}">${admin() ? html`<button class="tick ${done ? 'on' : ''}" data-act="${done ? 'task-open' : 'task-done'}" data-id="${t.id}" aria-pressed="${String(done)}" aria-label="${done ? 'Volver a abrir' : 'Resolver'}: ${t.title}">${icon('check')}</button>` : html`<i class="pt"></i>`}
   <button class="body" ${admin() ? raw('data-act="task"') : raw('disabled')} data-id="${t.id}"><b>${t.title}</b><small>${done ? html`${t.resolution || 'Resuelto'} ${t.resolved_at ? D.stamp(t.resolved_at) : ''}` : html`<span class="kind ${t.kind}">${TIPO[t.kind]}</span>${due(t)}${!t.due_on && c && t.day ? html`<em>${c.short} · ${D.dayMonth(t.day).toLowerCase()}</em>` : ''}${t.remind_at && new Date(t.remind_at) > new Date() ? html`<em>${icon('bell')} ${D.stamp(t.remind_at)}</em>` : ''}`}</small></button></div>`; };
 /** Acceso desde Inicio: cuántos faltan y los tres más urgentes. */
 function pending() {
-  const l = tasks().filter(t => !t.on_site), first = l.filter(t => t.kind !== 'opcional').slice(0, 3); if (!l.length) return '';
+  const l = tasks().filter(t => !t.on_site), first = l.filter(t => t.kind !== 'opcional' && !isBed(t)).slice(0, 3); if (!l.length) return '';
   return html`<section class="todo-home"><a class="todo-top" href="#/pendientes"><span><small>PENDIENTES DEL VIAJE</small><strong>${l.length} <em>POR RESOLVER</em></strong></span>${icon('arrow', 'ring big')}</a>${first.map(taskRow)}</section>`;
 }
 export function tasksPage(q) {
@@ -93,9 +136,9 @@ export function tasksPage(q) {
 }
 /** Detalle de un pendiente, para la hoja que se abre al tocarlo. */
 export function taskSheet(t, r) {
-  const x = S.expenses.find(e => e.id === t.expense_id), alt = t.key?.startsWith('elegir:') ? S.lodgings.filter(l => l.city_id === t.city_id && l.status !== 'cancelado') : [];
+  const x = S.expenses.find(e => e.id === t.expense_id);
   return html`<p><span class="kind ${t.kind}">${TIPO[t.kind]}</span> ${AREAS[t.area]}</p>${x ? html`<p class="lead">${usd(L.value(x, r?.rates))}${own(x) ? html` <small class="dim">${own(x)}</small>` : ''}</p>` : ''}${t.detail ? html`<p>${t.detail}</p>` : ''}${t.on_site ? html`<p class="dim">Se resuelve en destino. No genera avisos.</p>` : ''}
-  <div class="row">${t.event_id ? html`<a class="btn ghost" href="#/evento/${t.event_id}">Ver la ficha</a>` : ''}${t.lodging_id ? html`<a class="btn ghost" href="#/alojamiento/${t.lodging_id}">Ver el alojamiento</a>` : ''}${alt.map(l => html`<a class="btn ghost" href="#/alojamiento/${l.id}">${l.name}</a>`)}${x ? html`<a class="btn ghost" href="#/mas/presupuesto${x.scope === 'solo' ? '?tramo=solo' : ''}">Ver en Presupuesto</a>` : ''}</div>`;
+  <div class="row">${t.event_id ? html`<a class="btn ghost" href="#/evento/${t.event_id}">Ver la ficha</a>` : ''}${t.lodging_id ? html`<a class="btn ghost" href="#/alojamiento/${t.lodging_id}">Ver el alojamiento</a>` : ''}${isBed(t) ? html`<a class="btn" href="#/elegir/${t.city_id}">${t.key.startsWith('elegir:') ? 'Comparar y elegir' : 'Ver qué falta'}</a>` : ''}${x ? html`<a class="btn ghost" href="#/mas/presupuesto${x.scope === 'solo' ? '?tramo=solo' : ''}">Ver en Presupuesto</a>` : ''}</div>`;
 }
 /** Lo que falta de una ficha, para quien administra. */
 const missing = (field, r) => { const l = admin() ? tasks().filter(t => t[field] === r.id) : []; return l.length ? html`<section><h2 class="h">PENDIENTE <small>solo lo ves vos</small></h2>${l.map(taskRow)}</section>` : ''; };
@@ -107,7 +150,7 @@ const photos = c => c.editorial?.photos?.length ? c.editorial.photos : [{ path: 
 /** En el viaje, la portada de la sesión va primero y después siguen las fotos de la ciudad. */
 const gallery = (c, live) => { const p = live && pick(c), l = p ? [p, ...photos(c).filter(x => x.path !== p.path)] : photos(c); return html`<div class="slides" ${l.length > 1 ? raw('tabindex="0"') : ''} role="group" aria-label="Fotos de ${c.name}">${l.map(p => html`<figure>${pic(p.path, '', p.title || c.name, p.pos)}</figure>`)}</div><div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}`; };
 const wx = c => html`<div class="wx" data-wx="${c.id}" hidden></div>`;
-export const lodgeCard = l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>${l.status === 'alternativa' ? 'Alternativa' : 'Nuestro alojamiento'}</strong><small>${l.name}</small></span>${shots(l)[0] || stand(l) ? pic((shots(l)[0] || stand(l)).path) : ''}</a>`;
+export const lodgeCard = l => html`<a class="lodge" href="#/alojamiento/${l.id}"><i>${icon('bed')}</i><span><strong>Nuestro alojamiento</strong><small>${l.name}</small></span>${shots(l)[0] || stand(l) ? pic((shots(l)[0] || stand(l)).path) : ''}</a>`;
 function cityView(c, day, live) {
   const inside = day >= c.arrives && day <= c.departs, n = D.daysBetween(c.arrives, day) + 1, tab = sessionStorage.getItem('tab') || 'hoy';
   const show = !live ? 'todo' : tab, d = show === 'manana' ? D.addDays(day, 1) : day, list = S.events.filter(e => e.day === d).sort(L.byTime), rows = show === 'todo' ? [] : F.agenda(S, { day: d });
@@ -116,11 +159,12 @@ function cityView(c, day, live) {
   return html`${live ? html`<header class="top"><a class="round" href="#/viaje" aria-label="Ver todo el viaje">${icon('back')}</a><div><h1>${dot(c.name.toUpperCase())}</h1><p>${land(c) ? `${land(c)} · ` : ''}${inside ? `DÍA ${String(n).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO'}</p></div>${user()}</header>`
     : head(c.name.toUpperCase(), land(c))}
   <section class="hero ${live ? 'front' : ''}">${gallery(c, live)}<div class="when">${live ? html`<b>${D.weekday(d)}</b><strong>${D.dayMonth(d)}</strong>` : html`<b>${D.range(c.arrives, c.departs)}</b><small>${D.daysBetween(c.arrives, c.departs)} NOCHES</small>`}<span class="cap">${(live && pick(c) || photos(c)[0])?.title || ''}</span></div>${wx(c)}</section>
-  ${live ? seeking() : ''}<div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
+  ${live ? html`${seeking()}${deciding()}` : ''}<div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
     ${nx && show === 'hoy' ? html`<p class="soon" data-soon="${nx.at.toISOString()}">Próximo: <b>${nx.e.title}</b> en <span>${D.duration(Date.now(), nx.at)}</span></p>` : ''}
     ${show === 'todo' ? days(c) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${puerta(d)}${rows.length ? line(rows) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
-    ${lodge.map(lodgeCard)}${mesa(c, live && show !== 'todo' ? d : null)}
+    ${beds(lodge)}${mesa(c, live && show !== 'todo' ? d : null)}
+    ${admin() && show === 'todo' ? S.lodgings.filter(l => l.city_id === c.id && F.dropped(l)).map(l => html`<a class="link" href="#/elegir/${c.id}">Falta cancelar: ${l.name}</a>`) : ''}
     ${admin() && show === 'todo' ? S.lodgings.filter(l => l.status === 'cancelado' && l.city_id === c.id).map(l => other(l.id, 'Alojamiento cancelado')) : ''}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : html`${story(c)}${alternativas(c)}`}</div>`;
 }
@@ -153,8 +197,13 @@ function arrival(s) {
   const t = { antes: ['Llegada anterior al ingreso:', `llegamos ${at}.`], noche: ['Llegada nocturna:', `llegamos ${at}.`], justo: ['Llegada muy justa:', `llegamos ${at}, cerca del cierre del ingreso. Hay que coordinarlo con el alojamiento.`], tarde: ['Fuera del horario de ingreso:', `llegamos ${at}. Hay que coordinarlo con el alojamiento.`] }[s.when];
   return t ? html`<small class="${['justo', 'tarde'].includes(s.when) ? 'changed' : 'rec'}"><b>${t[0]}</b> ${t[1]}</small>` : '';
 }
+/** Ingreso o salida cuando todavía no se eligió dónde: una fila, con el horario de cada opción. En la columna va el que sirve para todas. */
+function pickRow(s) {
+  const inn = s.type === 'in', h = l => { const t = String((inn ? l.checkin_time : l.checkout_time) || '').match(/\d\d:\d\d/g) || []; return inn ? t[0] : t.at(-1); }, all = s.opts.map(h).filter(Boolean).sort(), t = inn ? all.at(-1) : all[0];
+  return html`<li class="cama alternativa"><time>${t ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${t}` : '—'}</time><i></i><a href="#/elegir/${s.l.city_id}"><span><b>${inn ? 'Check-in' : 'Check-out'}</b><small>${icon('bed')} ${either(s.opts)}</small>${new Set(all).size > 1 || all.length && all.length < s.opts.length ? html`<small>${s.opts.map(l => `${l.name}: ${h(l) ? `${inn ? 'desde' : 'hasta'} las ${h(l)}` : 'horario sin confirmar'}`).join(' · ')}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(s.l.city_id).tz, s.day, s.next.length > 1))}<span class="chip pendiente">Falta elegir uno</span></span>${icon('next')}</a></li>`;
+}
 export function stayRow(s) {
-  const { l } = s, inn = s.type === 'in', t = inn ? l.checkin_time : l.checkout_time, [a, b] = String(t || '').match(/\d\d:\d\d/g) || [], date = inn ? l.checkin_date : l.checkout_date;
+  if (s.opts) return pickRow(s); const { l } = s, inn = s.type === 'in', t = inn ? l.checkin_time : l.checkout_time, [a, b] = String(t || '').match(/\d\d:\d\d/g) || [], date = inn ? l.checkin_date : l.checkout_date;
   const official = a && `Horario oficial: ${b ? `de ${a} a ${b}` : inn ? `desde las ${a}` : `hasta las ${a}`}${s.day !== date ? ` del ${D.dayMonth(date).toLowerCase()}` : ''}`;
   return html`<li class="cama ${l.status}"><time>${a ? html`<small>${inn ? 'DESDE' : 'HASTA'}</small>${inn ? a : b || a}` : '—'}</time><i></i><a href="#/alojamiento/${l.id}?ver=${inn ? 'llegada' : 'ida'}"><span><b>${inn ? html`Check-in${moneda(l.id)}` : 'Check-out'}</b><small>${icon('bed')} ${l.name}</small>${official ? html`<small>${official}</small>` : ''}${inn ? arrival(s) : s.next.map(n => advice(n, city(l.city_id).tz, s.day, s.next.length > 1))}${l.status === 'confirmado' ? '' : chip(l.status)}</span>${icon('next')}</a></li>`;
 }
@@ -246,10 +295,11 @@ const other = (id, t) => { const x = S.lodgings.find(l => l.id === id); return x
 /** Primero lo que se disfruta y se consulta en viaje. Lo que falta averiguar queda en Administración y las gestiones, en Pendientes. */
 export function lodgingPage(id, ver) {
   const l = S.lodgings.find(x => x.id === id); if (!l) return gone();
-  const c = city(l.city_id), d = l.details || {}, n = D.daysBetween(l.checkin_date, l.checkout_date), docs = tickets().filter(x => x.lodging_id === l.id), link = site(d.enlace);
+  const open = F.choices(S).find(g => g.opts.includes(l)), end = open && admin() && deadline(open.opts), c = city(l.city_id), d = l.details || {}, n = D.daysBetween(l.checkin_date, l.checkout_date), docs = tickets().filter(x => x.lodging_id === l.id), link = site(d.enlace);
   return html`${head('ALOJAMIENTO', c?.name, true, admin() ? html`<button class="round" data-act="edit-lodging" data-id="${l.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   ${top(l, c, d.unidad || '')}<div class="pad">
-  <p class="stay"><b>${D.range(l.checkin_date, l.checkout_date)}</b><span>${n} ${n === 1 ? 'noche' : 'noches'}</span><span class="chip ${l.status}">${RESERVE[l.status] || l.status}</span>${pagoTag(l.id)}</p>
+  <p class="stay"><b>${D.range(l.checkin_date, l.checkout_date)}</b><span>${n} ${n === 1 ? 'noche' : 'noches'}</span><span class="chip ${open || F.dropped(l) ? 'pendiente' : l.status}">${open ? 'Falta elegir' : F.dropped(l) ? 'No elegida' : RESERVE[l.status] || l.status}</span>${pagoTag(l.id)}</p>
+  ${open ? html`<div class="tip"><small>ES UNA DE ${open.opts.length} OPCIONES</small><p>${either(open.opts)}.${end ? ` Hay que decidir hasta el ${D.dateText(end.day)}.` : ''}</p><a class="link" href="#/elegir/${l.city_id}">${admin() ? 'Comparar y elegir' : 'Ver las opciones'}</a></div>` : ''}${F.dropped(l) ? dropNote(l) : ''}
   ${l.status === 'cancelado' ? html`<div class="tip"><small>YA NO ES NUESTRO ALOJAMIENTO</small><p>${[d.cancelacion?.fecha && `Se canceló el ${D.dayMonth(d.cancelacion.fecha).toLowerCase()}.`, admin() && d.cancelacion?.motivo].filter(Boolean).join(' ')}</p>${other(d.cancelacion?.reemplazo, 'Ver el actual')}</div>` : ''}
   ${d.resumen ? html`<p class="lead">${d.resumen}</p>` : ''}
   <div class="clock">${hour('CHECK-IN', l.checkin_time, l.checkin_date)}<i>${icon('arrow')}</i>${hour('CHECK-OUT', l.checkout_time, l.checkout_date)}</div>
@@ -433,14 +483,14 @@ const onlyUsd = o => Object.keys(o).every(c => c === 'USD');
 const STATE = { pagado: 'pagado', pendiente: 'pendiente de cobro', estimado: 'estimado' };
 export function budget(q, r) {
   if (!pays()) return gone();
-  const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative);
+  const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative), open = F.choices(S).flatMap(g => g.opts.map(x => x.id));
   const of = (...s) => L.sum(live.filter(e => s.includes(e.status)), r?.rates), all = L.sum(live, r?.rates), paid = of('pagado'), left = of('pendiente', 'estimado');
   const total = (cls, name, s, extra = '') => html`<section class="total ${cls}"><small>${name}</small><strong>${inUsd(s)}</strong>${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}${extra}</section>`;
   const part = (name, s) => s.n ? html`<div class="kv"><dt>${name}</dt><dd>${inUsd(s)}${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}</dd></div>` : '';
   const bars = (key, name) => { const names = [...new Set(live.map(e => name(e[key])))], rows = names.map(k => [k, L.sum(live.filter(e => name(e[key]) === k), r?.rates)]).sort((a, c) => c[1].usd - a[1].usd), mx = rows[0]?.[1].usd || 1;
     return rows.map(([k, s]) => html`<div class="bar"><span>${k}</span><i style="--w:${(s.usd / mx * 100).toFixed(1)}%"></i><b>${s.approx ? '≈ ' : ''}${s.n === s.faltan.length + s.sinCotizacion.length ? '—' : Math.round(s.usd).toLocaleString('es-AR')}</b>${onlyUsd(s.own) && !s.faltan.length ? '' : html`<small class="own">${[onlyUsd(s.own) ? '' : owns(s.own), s.faltan.length && 'falta algún importe'].filter(Boolean).join(' · ')}</small>`}</div>`); };
   const due = live.filter(e => e.status !== 'pagado' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
-  const row = e => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
+  const row = e => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.covers?.some(x => open.includes(x)) ? e.alternative ? 'la otra opción, no suma' : 'falta elegir: por ahora suma esta' : e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
   return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
   ${total('todo', 'COSTO TOTAL ESTIMADO', all)}
   ${all.faltan.length ? html`<div class="alert"><b>El total todavía no incluye</b><p>${all.faltan.map(e => e.concept).join(', ')}.</p><small>Falta saber ${all.faltan.length === 1 ? 'su importe' : 'sus importes'}.</small></div>` : ''}

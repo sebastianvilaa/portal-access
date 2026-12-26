@@ -33,16 +33,30 @@ export function exit(e, l) {
   return { be, leave: m ? new Date(Math.floor((be - m * 6e4) / 3e5) * 3e5) : null, min: m || null };
 }
 const leaves = (e, l) => e.day === l.checkout_date || (e.day === addDays(l.checkout_date, 1) && !!e.starts && e.starts < '06:00');
-/** El alojamiento del que se sale para tomar un transporte. */
-export function base(e, { lodgings, cities }) {
-  const from = link(e, cities)?.from;
-  return from && lodgings.find(l => l.city_id === from.id && l.status === 'confirmado' && leaves(e, l)) || null;
+/** La reserva que no se eligió: sigue activa hasta cancelarla donde se hizo, pero ya no es parte del itinerario. */
+export const dropped = l => l.status === 'alternativa' && !!l.details?.descartada;
+const overlap = (a, b) => a.city_id === b.city_id && a.scope === b.scope && a.checkin_date < b.checkout_date && b.checkin_date < a.checkout_date;
+/** Reservas activas para las mismas noches: una sola elección por ciudad, igual que en Pendientes. */
+export function choices({ lodgings, cities }) {
+  const live = lodgings.filter(l => l.status !== 'cancelado' && !dropped(l)), both = live.filter(l => live.some(o => o !== l && overlap(o, l)));
+  return cities.map(c => ({ city: c, opts: both.filter(l => l.city_id === c.id).sort((a, b) => a.name.localeCompare(b.name)) })).filter(g => g.opts.length);
 }
-/** Ingresos y salidas de cada alojamiento vigente, con lo oficial separado de lo recomendado. */
+/** Hasta cuándo se resuelve una reserva sin costo: su límite de cancelación gratuita y la víspera de su cobro. Primero, lo que vence antes. */
+export function limits(l, tz, expenses = []) {
+  const [, day, time] = /^(\d{4}-\d\d-\d\d)(?:T(\d\d:\d\d))?$/.exec(l.details?.cancela_gratis || '') || [], out = day ? [{ l, type: 'cancela', day, time: time || '23:59' }] : [];
+  for (const x of expenses) if (x.due_on && x.status !== 'pagado' && x.covers?.includes(l.id)) out.push({ l, type: 'cobro', day: addDays(x.due_on, -1), time: '23:59', cobro: x.due_on });
+  return out.map(x => ({ ...x, tz, at: instant(x.day, x.time, tz) })).sort((a, b) => a.at - b.at);
+}
+/** El alojamiento del que se sale para tomar un transporte. Con dos reservas sin decidir todavía no se sabe. */
+export function base(e, data) {
+  const from = link(e, data.cities)?.from, l = from && data.lodgings.find(l => l.city_id === from.id && l.status === 'confirmado' && leaves(e, l));
+  return l && !choices(data).some(g => g.opts.includes(l)) ? l : null;
+}
+/** Ingresos y salidas de cada alojamiento vigente, con lo oficial separado de lo recomendado. Una elección abierta es una sola fila, con sus opciones en `opts`. */
 export function stays({ lodgings, events, cities }) {
   const legs = events.filter(e => !off(e)).map(e => ({ e, w: link(e, cities) })).filter(x => x.w).sort((a, b) => sortKey(a.e).localeCompare(sortKey(b.e))), out = [];
   for (const l of lodgings) {
-    const c = cities.find(x => x.id === l.city_id); if (!c || l.status === 'cancelado') continue;
+    const c = cities.find(x => x.id === l.city_id); if (!c || l.status === 'cancelado' || dropped(l)) continue;
     // Salida: el primer tramo hacia cada destino. Puede haber dos si el grupo se separa.
     const first = new Map(); for (const { e, w } of legs) if (w.from === c && leaves(e, l) && !first.has(w.to?.id)) first.set(w.to?.id, e);
     const limit = times(l.checkout_time).at(-1) || null, end = limit && instant(l.checkout_date, limit === '00:00' ? '24:00' : limit, c.tz);
@@ -57,8 +71,13 @@ export function stays({ lodgings, events, cities }) {
     const d = last && lands(last) > l.checkin_date ? lands(last) : l.checkin_date;
     out.push({ type: 'in', l, day: d, arrival: last || null, when, time: max([d === l.checkin_date && (open || '14:00'), last && lands(last) === d && (last.ends || sortKey(last).slice(11).replace('23:58', ''))]) || '00:00' });
   }
-  // Una alternativa va pegada al alojamiento elegido, aunque su horario sea otro.
-  for (const s of out) if (s.l.status === 'alternativa') s.time = out.find(o => o.type === s.type && o.day === s.day && o.l.city_id === s.l.city_id && o.l.status !== 'alternativa')?.time || s.time;
+  for (const { opts } of choices({ lodgings, cities })) for (const type of ['out', 'in']) {
+    const rows = out.filter(s => s.type === type && opts.includes(s.l)), a = rows.find(s => s.l.status !== 'alternativa') || rows[0], same = rows.filter(s => s.day === a?.day); if (same.length < 2) continue;
+    a.opts = opts.filter(l => same.some(s => s.l === l)); a.time = (type === 'in' ? max : min)(same.map(s => s.time));
+    // Lo que depende de cuál se elija no se afirma: ni desde dónde salir, ni cómo cae la llegada si no es igual en todas.
+    if (type === 'in') a.when = same.every(s => s.when === a.when) ? a.when : null; else a.next = a.next.map(n => ({ ...n, ...exit(n.e, null), early: same.every(s => s.next.find(x => x.e === n.e)?.early), after: false }));
+    for (const s of same) if (s !== a) out.splice(out.indexOf(s), 1);
+  }
   return out;
 }
 /**
@@ -75,12 +94,12 @@ export function agenda(data, { day, city }) {
       rows.push({ e, day: e.day, key: free ? `${e.day} ${free.time} 1` : `${sortKey(e)} 1` });
     } else if (day && w && !off(e) && e.ends && lands(e) === day) rows.push({ e, lands: true, day, key: `${day} ${e.ends} 1` });
   }
-  for (const s of st) if (day ? s.day === day : s.l.city_id === city) rows.push({ s, day: s.day, key: `${s.day} ${s.time} ${s.type === 'out' ? 0 : 2}${s.l.status === 'alternativa' ? 1 : 0}` });
+  for (const s of st) if (day ? s.day === day : s.l.city_id === city) rows.push({ s, day: s.day, key: `${s.day} ${s.time} ${s.type === 'out' ? 0 : 2}` });
   return rows.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 // Indicaciones para moverse: el formato está en indicaciones.js.
-const vigente = (x, lodgings) => !x.alojamiento || lodgings.some(l => l.id === x.alojamiento && l.status !== 'cancelado');
+const vigente = (x, lodgings) => !x.alojamiento || lodgings.some(l => l.id === x.alojamiento && l.status !== 'cancelado' && !dropped(l));
 export const caminos = (e, parte, lodgings) => [e.details?.indicaciones?.[parte] || []].flat().filter(x => x && vigente(x, lodgings));
 /** Los transportes que explican cómo llegar a un alojamiento o cómo salir de él. */
-export const deAlojamiento = (l, parte, events) => l.status === 'cancelado' ? [] : events.filter(e => e.status !== 'cancelado').map(e => ({ e, l: caminos(e, parte, [l]).filter(x => x.alojamiento === l.id) })).filter(x => x.l.length).sort((a, b) => (a.e.day + (a.e.starts || '')).localeCompare(b.e.day + (b.e.starts || '')));
+export const deAlojamiento = (l, parte, events) => l.status === 'cancelado' || dropped(l) ? [] : events.filter(e => e.status !== 'cancelado').map(e => ({ e, l: caminos(e, parte, [l]).filter(x => x.alojamiento === l.id) })).filter(x => x.l.length).sort((a, b) => (a.e.day + (a.e.starts || '')).localeCompare(b.e.day + (b.e.starts || '')));

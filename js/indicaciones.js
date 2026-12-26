@@ -10,10 +10,11 @@ import { S } from './store.js';
  *   ida: del alojamiento a la salida. viaje: a bordo, transbordos o embarque. llegada: del arribo al alojamiento.
  *   camino: { alojamiento: id, titulo, resumen, pasos: [texto | { titulo, texto }, …], pago, ojo }
  *
- * Con `alojamiento`, el camino vale solo mientras ese alojamiento siga vigente, y aparece también en su ficha.
+ * Con `alojamiento`, el camino vale solo mientras ese alojamiento siga vigente (ni cancelado ni descartado), y aparece también en su ficha.
  * El primero de cada alojamiento queda a la vista; los siguientes son otras opciones, plegadas con su `titulo`. Lo que no está cargado no se muestra.
  */
-const pasos = l => l?.length ? html`<ol class="pasos">${l.map(x => typeof x === 'string' ? html`<li><p>${x}</p></li>` : html`<li><p><b>${x.titulo}</b>${x.texto || ''}</p></li>`)}</ol>` : '';
+const paso = x => typeof x === 'string' ? html`<p>${x}</p>` : html`<p><b>${x.titulo}</b>${x.texto || ''}</p>`;
+const pasos = l => l?.length > 1 ? html`<ol class="pasos">${l.map(x => html`<li>${paso(x)}</li>`)}</ol>` : l?.length ? html`<div class="pasos">${paso(l[0])}</div>` : '';
 const datos = x => x.pago || x.ojo ? html`<ul class="consejos">${x.pago ? html`<li>${icon('ticket')}<span>${x.pago}</span></li>` : ''}${[x.ojo || []].flat().map(t => html`<li class="ojo">${icon('ojo')}<span>${t}</span></li>`)}</ul>` : '';
 const camino = x => html`${x.resumen ? html`<p class="dura">${icon('clock')} ${x.resumen}</p>` : ''}${pasos(x.pasos)}${datos(x)}`;
 /** Un grupo por alojamiento posible, con el nombre solo si hay más de uno. */
