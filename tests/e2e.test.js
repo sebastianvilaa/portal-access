@@ -1,8 +1,10 @@
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import { createRequire } from 'node:module';
-import { start, server, blobs, keys, pool } from './support/server.js'; import { ids } from './support/pg.js'; import { zoomText, problems } from './support/ajuste.js';
-const { chromium } = createRequire(import.meta.url)('playwright'); const U = 'http://localhost:4173/'; let b; const shots = 'capturas'; fs.mkdirSync(shots, { recursive: true });
+import { test as prueba, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import { createRequire } from 'node:module';
+import { start, server, blobs, keys, pool } from './support/server.js'; import { as, ids } from './support/pg.js'; import { zoomText, problems } from './support/ajuste.js';
+const { chromium } = createRequire(import.meta.url)('playwright'); const PORT = process.env.PORT || 4173, U = `http://localhost:${PORT}/`; let b; const shots = 'capturas'; fs.mkdirSync(shots, { recursive: true });
 before(async () => { await start(); b = await chromium.launch(); const p = await b.newPage(); await p.setContent('<h1>PASAJE DE PRUEBA</h1><div style="width:200px;height:200px;background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 10px)"></div>'); blobs.set('docs/a.pdf', { type: 'application/pdf', data: await p.pdf() }); blobs.set('docs/d.pdf', blobs.get('docs/a.pdf')); blobs.set('docs/b.pdf', blobs.get('docs/a.pdf')); await p.close(); for (const [n, t] of [['media/family/casa-1.jpg', 'Living'], ['media/family/casa-2.jpg', 'Cocina'], ['media/solo/refugio.jpg', 'Refugio'], ['media/family/tour-1.jpg', 'Plaza'], ['media/family/idea-1.jpg', 'Torre'], ['media/family/dia-1.jpg', 'Techos']]) blobs.set(n, { type: 'image/jpeg', data: await foto(t) }); });
 after(async () => { await b.close(); server.closeAllConnections(); server.close(); await pool.end(); });
+/** PARTE=2/3 corre un tercio de las pruebas: ver support/partes.sh. */
+const [parte, partes] = (process.env.PARTE || '1/1').split('/').map(Number); let orden = 0; const test = (...x) => { if (orden++ % partes === parte - 1) prueba(...x); };
 async function open(who, when = '2040-01-01T15:00:00Z', { primera, ...opt } = {}) {
   const c = await b.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, ...opt }), p = await c.newPage(); p.setDefaultTimeout(8000); p.errs = []; p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) p.errs.push(m.text()); });
   await p.route(/open-meteo|er-api|openfreemap/, r => r.request().url().includes('er-api') ? r.fulfill({ json: { result: 'success', time_last_update_unix: 2208988800, rates: { EUR: 0.9, GBP: 0.8, CHF: 0.85, ARS: 1500 } } }) : r.request().url().includes('meteo') ? r.fulfill({ json: { current: { temperature_2m: 16.6, weather_code: 2 }, daily: { time: ['2040-03-03', '2040-03-04'], temperature_2m_max: [19, 18], temperature_2m_min: [11, 10] } } }) : r.abort());
@@ -83,6 +85,42 @@ test('votos y misiones alimentan la bitácora sin duplicar', async () => {
 });
 test('contenido anterior sigue visible si la base no está migrada', async () => {
   const c = await b.newContext({ serviceWorkers: 'block' }), p = await c.newPage(); await p.route('**/api/rest/v1/members*', r => r.fulfill({ status: 404, json: { code: 'PGRST205' } })); await p.route('**/api/rest/v1/portal_content*', r => r.fulfill({ json: [{ id: '00', title: 'Resumen', body: [] }, { id: '01', title: 'Uno', body: [{ title: 'Día', detail: 'Detalle' }] }] })); await p.goto(U); await p.fill('#email', 'admin@example.test'); await p.fill('#pw', 'clave-de-prueba'); await p.click('#go'); await p.click('.stop'); await p.waitForSelector('.tl'); assert.match(await text(p), /Detalle/); await c.close();
+});
+// ---------- Siempre lo último ----------
+const vuelve = p => p.clock.runFor(31000);
+test('un cambio escrito directo en la base aparece solo, sin tocar nada, y baja solo lo que cambió', async () => {
+  const id = '20000000-0000-4000-8000-000000000002', p = await open('family', '2040-03-03T08:00:00Z'); await p.waitForSelector('.tl'); const pedidos = []; p.on('request', q => { const m = q.url().match(/rest\/v1\/(?:rpc\/)?(\w+)/); if (m) pedidos.push(m[1]); });
+  try {
+    await go(p, '#/ciudad/uno'); assert.match(await text(p), /10:30/); await vuelve(p); await p.waitForTimeout(300); assert.ok(pedidos.length && pedidos.every(x => ['novedades', 'meet_state'].includes(x)), 'sin cambios solo pregunta: ' + pedidos); pedidos.length = 0;
+    await p.evaluate(() => { window.testigo = 1; document.querySelectorAll('#main details').forEach((d, i) => { if (!i) d.open = true; }); scrollTo(0, 420); }); await p.waitForTimeout(200);
+    const mira = () => p.evaluate(() => { const e = [...document.querySelectorAll('#main h2')].find(x => x.getBoundingClientRect().top > 0); return [e.textContent, Math.round(e.getBoundingClientRect().top), document.querySelector('#main details')?.open]; }), antes = await mira();
+    await pool.query(`update events set starts='11:45' where id=$1`, [id]); await vuelve(p); await p.waitForFunction(() => /11:45/.test(document.querySelector('#main').innerText)); // sin versión, sin registro: igual se ve
+    const ahora = await mira(); assert.equal(ahora[0], antes[0]); assert.ok(Math.abs(ahora[1] - antes[1]) < 3, `${antes} → ${ahora}`); assert.equal(ahora[2], antes[2]); assert.equal(await p.evaluate(() => window.testigo), 1); assert.deepEqual(pedidos.filter(x => !['novedades', 'meet_state'].includes(x)), ['events']);
+    assert.match((await stored(p)).txt, /11:45/); assert.match(await p.innerText('#al-dia'), /^Al día · /); assert.deepEqual(p.errs, []);
+  } finally { await pool.query(`update events set starts='10:30' where id=$1`, [id]); await p.context().close(); }
+});
+test('si llega algo nuevo con un formulario abierto, no se pierde lo escrito y se muestra al cerrarlo', async () => {
+  const p = await open('admin', '2040-03-03T08:00:00Z'), id = '20000000-0000-4000-8000-000000000002'; await p.waitForSelector('.tl'); await go(p, '#/evento/' + id);
+  try {
+    await p.click('[data-act=edit-event]'); await p.fill('[name=place]', 'A medio escribir'); await pool.query(`update events set title='Paseo renombrado', version=version+1 where id=$1`, [id]); await vuelve(p); await p.waitForTimeout(400);
+    assert.equal(await p.inputValue('[name=place]'), 'A medio escribir'); assert.doesNotMatch(await text(p), /renombrado/i); await p.keyboard.press('Escape'); await p.clock.runFor(500); await p.waitForFunction(() => /renombrado/i.test(document.querySelector('#main').innerText)); assert.deepEqual(p.errs, []);
+    await go(p, '#/docs'); await p.fill('#doc-q', 'importe'); await p.evaluate(() => document.activeElement.blur()); await pool.query(`update documents set title='Pasaje sin importe nuevo' where id='30000000-0000-4000-8000-000000000001'`); await vuelve(p); await p.waitForFunction(() => /importe nuevo/.test(document.querySelector('#main').innerText)); assert.equal(await p.inputValue('#doc-q'), 'importe');
+  } finally { await pool.query(`update events set title='Paseo guiado' where id=$1`, [id]); await pool.query(`update documents set title='Pasaje sin importe' where id='30000000-0000-4000-8000-000000000001'`); await p.context().close(); }
+});
+test('si no se pudo comprobar, no dice que está al día; al recuperar la señal se corrige solo', async () => {
+  const p = await open('family', '2040-03-03T08:00:00Z'), id = '20000000-0000-4000-8000-000000000002'; await p.waitForSelector('.tl'); await p.waitForFunction(() => /^Al día/.test(document.querySelector('#al-dia').textContent));
+  try {
+    await p.route('**/api/rest/**', r => r.fulfill({ status: 503, json: {} })); await vuelve(p); await p.waitForSelector('#off', { state: 'visible' }); assert.match(await p.innerText('#off'), /^No se pudo actualizar · datos del 3 mar/); assert.match(await p.innerText('#al-dia'), /^Copia del/);
+    await pool.query(`update events set starts='12:05' where id=$1`, [id]); await p.unroute('**/api/rest/**'); await vuelve(p); await p.waitForSelector('#off', { state: 'hidden' }); await go(p, '#/ciudad/uno'); assert.match(await text(p), /12:05/); assert.match(await p.innerText('#al-dia'), /^Al día/);
+    await p.context().setOffline(true); await p.waitForFunction(() => /^Sin conexión · datos del/.test(document.querySelector('#off').textContent)); await pool.query(`update events set starts='12:15' where id=$1`, [id]); await p.context().setOffline(false); await p.waitForFunction(() => /12:15/.test(document.querySelector('#main').innerText));
+    await pool.query(`update events set starts='12:25' where id=$1`, [id]); await p.reload(); await p.waitForFunction(() => /12:25/.test(document.querySelector('#main').innerText)); // al abrir, la copia guardada no tapa lo nuevo
+  } finally { await pool.query(`update events set starts='10:30' where id=$1`, [id]); await p.context().close(); }
+});
+test('las novedades respetan los permisos y un cambio de permiso se nota', async () => {
+  const mira = async u => (await as(u, 'select novedades() v')).rows[0].v, f = await mira(ids.family), a = await mira(ids.admin); assert.equal(f.expenses.split('.')[0], '0'); assert.notEqual(a.expenses, f.expenses); assert.equal(f.events.split('.')[0], '3');
+  await pool.query(`update expenses set notes='x' where scope='solo'`); await pool.query(`update events set description='x' where scope='solo'`); assert.deepEqual(await mira(ids.family), f); // lo privado no deja rastro
+  await pool.query(`update members set role='budget' where user_id=$1`, [ids.family]); assert.notEqual((await mira(ids.family)).expenses, f.expenses); await pool.query(`update members set role='family' where user_id=$1`, [ids.family]);
+  await assert.rejects(as(null, 'select novedades()'), { code: '42501' }); assert.equal((await mira(ids.outsider)).events, '0.0');
 });
 // ---------- Pantallas, letra ampliada y giro ----------
 const E = n => `#/evento/20000000-0000-4000-8000-00000000000${n}`, SCREENS = ['#/inicio', '#/viaje', '#/pendientes', '#/ciudad/uno', '#/dia/uno/2040-03-03', '#/dia/uno/2040-03-04', '#/idea/idea-uno', '#/comer/uno', E(1), E(2), E(3), '#/alojamiento/10000000-0000-4000-8000-000000000001', '#/explorar', '#/grupo', '#/lugar/50000000-0000-4000-8000-000000000001', '#/docs', '#/doc/30000000-0000-4000-8000-000000000001', '#/bienvenida', '#/mas', ...['paises', 'frases', 'ayuda', 'cambio', 'misiones', 'pintas', 'bitacora', 'presupuesto', 'avisos', 'offline', 'cuenta', 'preferencias', 'admin'].map(x => '#/mas/' + x)];
@@ -422,8 +460,10 @@ test('sin conexión y sin cerrar la app: al volver al otro día muestra el día 
 });
 test('volver a la app sin novedades no cierra lo que estaba abierto', async () => {
   const p = await open('admin'); await p.waitForSelector('.count'); await go(p, '#/evento/20000000-0000-4000-8000-000000000002'); await p.click('.fold summary'); await p.evaluate(() => { document.querySelector('.fold').marca = 1; });
-  const back = async () => { await p.clock.runFor(70000); const r = p.waitForResponse(/flight_status/); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await r; await p.waitForTimeout(400); return p.evaluate(() => { const f = document.querySelector('.fold'); return [f.open, f.marca === 1]; }); };
-  assert.deepEqual(await back(), [true, true]); await pool.query(`update guides set title='País A nuevo' where id='p1'`); assert.deepEqual(await back(), [false, false]); await pool.query(`update guides set title='País A' where id='p1'`); assert.deepEqual(p.errs, []); await p.context().close();
+  const back = async () => { await p.clock.runFor(70000); const r = p.waitForResponse(/novedades/); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await r; await p.waitForTimeout(400); return p.evaluate(() => { const f = document.querySelector('.fold'); return [f.open, f.marca === 1]; }); };
+  assert.deepEqual(await back(), [true, true]); await pool.query(`update guides set title='País A nuevo' where id='p1'`); assert.deepEqual(await back(), [true, true]); await pool.query(`update guides set title='País A' where id='p1'`); // cambió otra cosa: esta pantalla ni se toca
+  await pool.query(`update events set description='Texto nuevo' where id='20000000-0000-4000-8000-000000000002'`); assert.deepEqual(await back(), [true, false]); await pool.query(`update events set description=null where id='20000000-0000-4000-8000-000000000002'`); // se redibuja y sigue abierto
+  assert.deepEqual(p.errs, []); await p.context().close();
 });
 test('la sesión vence con algo sin enviar: se borra el viaje, no lo pendiente, y no pasa a otra cuenta', async () => {
   const p = await open('family', '2040-03-03T08:00:00Z'); await p.waitForSelector('.tl,.empty'); await go(p, '#/mas/bitacora'); await p.context().setOffline(true); await p.click('[data-act=new-memory]'); await p.fill('[name=body]', 'Antes de vencer'); await p.setInputFiles('#sheet [name=photo]', { name: 'a.jpg', mimeType: 'image/jpeg', buffer: await foto('Vence') }); await p.click('#sheet .form > .btn'); await p.waitForFunction(() => /Antes de vencer/.test(document.querySelector('#main').innerText));

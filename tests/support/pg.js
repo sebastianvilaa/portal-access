@@ -2,7 +2,7 @@ import pg from 'pg';
 pg.types.setTypeParser(1082, v => v);            // date como texto, igual que PostgREST
 pg.types.setTypeParser(1700, v => Number(v));    // numeric
 pg.types.setTypeParser(20, v => Number(v));
-export const pool = new pg.Pool({ host: '/tmp', port: 55432, user: 'postgres', database: 'portal' });
+export const pool = new pg.Pool({ host: '/tmp', port: 55432, user: 'postgres', database: process.env.PGDATABASE_TEST || 'portal' });
 export const ids = Object.fromEntries(['admin', 'budget', 'family', 'later', 'outsider']
   .map((n, i) => [n, `00000000-0000-4000-8000-00000000000${i + 1}`]));
 /** Ejecuta una consulta con el rol y la identidad que usaría Supabase. */
