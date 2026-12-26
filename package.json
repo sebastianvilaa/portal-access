@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "db": "bash tests/support/db.sh",
-    "test": "npm run db && node --test tests/unit.test.js tests/rls.test.js && npm run db && node --test tests/respaldo.test.js",
+    "test": "npm run db && node --test tests/unit.test.js tests/flow.test.js tests/rls.test.js && npm run db && node --test tests/respaldo.test.js",
     "e2e": "npm run db && node --test tests/e2e.test.js",
     "serve": "node tests/support/server.js"
   },
