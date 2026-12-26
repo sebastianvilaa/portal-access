@@ -1,0 +1,2 @@
+-- La nota la lee quien trabaja con el conector al listar las tablas: evita pedir columnas que guides no tiene.
+comment on table public.guides is 'Guía de cada destino. No tiene columnas ref ni version: la referencia es id, y se consulta con select id, title, body from guides where id = ... Para editar: private.cargar con {"tabla":"guides","ref":<ese id>,"datos":{"body":{solo las claves que cambian}}}; bloques va completo. No usar UPDATE directo.';
