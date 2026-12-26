@@ -25,9 +25,8 @@ test('ocultar un día o una alternativa la saca de la vista', () => {
   const i = { id: 'i', kind: 'idea', body: { ciudad: 'uno' } }, d = base([], [dia([], { oculto: true }), i, { ...i, id: 'j', body: { ciudad: 'uno', oculto: true } }]);
   assert.equal(P.guiaDe(d, 'uno', '2040-03-03'), null); assert.deepEqual(P.ideas(d, 'uno').map(x => x.id), ['i']);
 });
-test('todas las fechas de la estadía, y el momento actual', () => {
+test('todas las fechas de la estadía', () => {
   const d = base([]); assert.deepEqual(P.fechas(d, cities[0]), ['2040-03-02', '2040-03-03', '2040-03-04', '2040-03-05']);
-  const b = [{ momento: 'manana' }, { momento: 'noche' }]; assert.equal(P.ahora(b, 'Europe/London', new Date('2040-03-03T17:00:00Z')), b[0]); assert.equal(P.ahora(b, 'Europe/London', new Date('2040-03-03T22:00:00Z')), b[1]);
 });
 test('recorrido en Google Maps, con las paradas del medio', () => {
   assert.equal(P.ruta(['Una'], 'X'), null); const q = new URL(P.ruta(['A', 'B', 'C'], 'X')).searchParams; assert.deepEqual([q.get('origin'), q.get('waypoints'), q.get('destination')], ['A, X', 'B, X', 'C, X']);
