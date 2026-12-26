@@ -227,6 +227,8 @@ aside.fact p{margin-top:4px}
 .dias-nav{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:14px}.dias-nav a{text-decoration:none;min-height:48px}.dias-nav .sig{text-align:right}.dias-nav small{display:block;color:var(--dim)}.dias-nav b{font:600 1.25rem/1.2 var(--mid);color:var(--lime)}
 .alternativas{margin-top:8px}.idea .pic,.idea .sin{flex:none;width:52px;height:52px;border-radius:8px;background:#262b31}.idea .sin{display:grid;place-items:center;color:var(--lime)}.resto{border:0}.resto>summary{min-height:48px;display:flex;align-items:center;color:var(--lime);font-weight:500;list-style:none}.resto>summary::-webkit-details-marker{display:none}.resto[open]>summary{display:none}.alternativas .fuentes{border-top:0}.fuentes{border-bottom:0}.fuentes>summary{font-size:1rem;color:var(--dim)}
 
+.comer .mas h3{margin:0}.comer .mas .dots-l{margin:0}.comer .mas h3+.dots-l{margin-top:-4px}.comer .sitio{border-bottom:1px solid var(--line);margin:0}.comer .sitio>summary,.comer .mas{padding-left:0}.sitio .antojo{color:var(--lime);font:600 .9375rem/1.2 var(--mid);letter-spacing:.05em;text-transform:uppercase}.comer .sitio b{font-weight:600;font-size:1.0625rem}.comer .sitio summary small:last-child{color:var(--dim)}.mas .btn{justify-self:start}
+
 /* Letra ampliada, zoom o pantalla angosta: js/fit.js marca <html> según cuántos caracteres entran a lo ancho.
    angosto: menos de 19 · estrecho: menos de 16,5 · echado: teléfono acostado · dos: además entran dos columnas */
 .medida{position:fixed;top:0;left:0;width:10rem;font-size:1rem;line-height:1;visibility:hidden;pointer-events:none;overflow:hidden}

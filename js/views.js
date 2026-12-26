@@ -5,8 +5,8 @@ import * as F from './flow.js';
 import { S, me, settings } from './store.js';
 import { pick } from './portada.js';
 import { banner } from './grupo.js';
-import { alternativas, puerta } from './guia.js';
-import { fechas } from './plan.js';
+import { alternativas, mesa, puerta } from './guia.js';
+import { comida, fechas } from './plan.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
@@ -111,12 +111,12 @@ function cityView(c, day, live) {
     ${nx && show === 'hoy' ? html`<p class="soon" data-soon="${nx.at.toISOString()}">Próximo: <b>${nx.e.title}</b> en <span>${D.duration(Date.now(), nx.at)}</span></p>` : ''}
     ${show === 'todo' ? days(c) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${puerta(d)}${rows.length ? line(rows) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
     ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
-    ${lodge.map(lodgeCard)}
+    ${lodge.map(lodgeCard)}${mesa(c, live && show !== 'todo' ? d : null)}
     ${admin() && show === 'todo' ? S.lodgings.filter(l => l.status === 'cancelado' && l.city_id === c.id).map(l => other(l.id, 'Alojamiento cancelado')) : ''}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : html`${story(c)}${alternativas(c)}`}</div>`;
 }
 function story(c) {
-  const e = c.editorial || {}, sec = [['why', 'POR QUÉ ESTÁ EN EL VIAJE'], ['contrast', 'QUÉ CAMBIA'], ['history', 'HISTORIA'], ['culture', 'CULTURA'], ['food', 'PARA COMER Y TOMAR'], ['photo', 'PARA LA FOTO']];
+  const e = c.editorial || {}, sec = [['why', 'POR QUÉ ESTÁ EN EL VIAJE'], ['contrast', 'QUÉ CAMBIA'], ['history', 'HISTORIA'], ['culture', 'CULTURA'], ...(comida(S, c.id).length ? [] : [['food', 'PARA COMER Y TOMAR']]), ['photo', 'PARA LA FOTO']];
   const g = S.guides.find(x => x.kind === 'pais' && (x.body.cc || '') === c.country_code);
   return html`${e.lead ? html`<p class="lead">${e.lead}</p>` : ''}${sec.map(([k, t]) => e[k] ? html`<section><h2 class="h">${t}</h2><p>${e[k]}</p></section>` : '')}
     ${e.highlights?.length ? html`<section><h2 class="h">DESTACADOS</h2>${e.highlights.map(h => html`<a class="line" href="${gmap(h + ', ' + c.name)}" target="_blank" rel="noopener">${icon('pin', 'lime')}<span><b>${h}</b></span>${icon('next')}</a>`)}</section>` : ''}

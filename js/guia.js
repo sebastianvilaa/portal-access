@@ -60,8 +60,33 @@ export function dayPage(id, day) {
   return html`${head(c.name.toUpperCase(), nth > 0 && nth <= L.cityDays(c) ? `DÍA ${String(nth).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO')}
     <div class="pad guia"><header class="intro"><p class="fecha">${D.weekday(day)} <em>${D.dayMonth(day)}</em></p><h2>${g?.title || titulo(c, day, blocks.flatMap(b => b.items).map(x => x.row).filter(Boolean))}</h2>${g ? html`<p>${g.body.resumen}</p>` : ''}${g?.body.estado === 'propuesta' ? html`<p class="dim">Propuesta, todavía abierta a cambios.</p>` : ''}</header>
     ${blocks.length ? html`<ol class="tl dia">${blocks.map(bloque)}</ol>` : html`<div class="empty"><strong>Todavía sin planificar</strong><p>${P.ideas(S, c.id).length ? html`Hay ideas para este destino. <a href="#/ciudad/${c.id}?ver=alternativas">Verlas</a>` : 'Tiempo libre para recorrer.'}</p></div>`}
-    ${paseo ? html`<a class="btn ghost" href="${paseo}" target="_blank" rel="noopener">${icon('route')} Recorrido en Google Maps</a>` : ''}${bed.map(lodgeCard)}
+    ${paseo ? html`<a class="btn ghost" href="${paseo}" target="_blank" rel="noopener">${icon('route')} Recorrido en Google Maps</a>` : ''}${mesa(c, day)}${bed.map(lodgeCard)}
     <nav class="dias-nav" aria-label="Otros días">${near(l[i - 1], 'Día anterior', '')}${near(l[i + 1], 'Día siguiente', 'sig')}</nav>${creditos(citas)}</div>`;
+}
+
+// ---------- Comer y tomar algo ----------
+const MESA = { ocasion: 'PARA UNA OCASIÓN', comer: 'PARA SENTARSE A COMER', paso: 'ALGO DE PASO', tomar: 'PARA TOMAR ALGO' };
+const unicos = l => [...new Set(l)];
+/** Entrada desde la ciudad y desde cada día: una sola tarjeta, que nombra lo que queda de paso esa fecha o, si no hay, los antojos. */
+export function mesa(c, day) {
+  const l = P.comida(S, c.id), hoy = day ? P.comida(S, c.id, day) : []; if (!l.length) return '';
+  const sub = hoy.length ? hoy.map(g => g.title) : unicos(l.filter(g => g.body.momento !== 'ocasion').map(g => g.body.antojo)).slice(0, 5);
+  return html`<a class="puerta" href="#/comer/${c.id}${hoy.length ? '?dia=' + day : ''}">${icon('fork')}<span><b>${hoy.length ? 'Comer y tomar algo ese día' : 'Comer y tomar algo'}</b><small>${sub.join(' · ')}</small></span>${icon('arrow')}</a>`;
+}
+/** Una línea por lugar: el antojo, el nombre y por qué ir. Lo demás aparece al tocarla. */
+function local(g, c) {
+  const b = g.body, foto = b.fotos?.[0], n = b.puntaje && `${String(b.puntaje).replace('.', ',')} en Google, con ${b.resenas.toLocaleString('es-AR')} reseñas`;
+  return html`<details class="sitio"><summary><span><small class="antojo">${b.antojo}</small><b>${g.title}</b><small>${b.resumen}</small></span>${icon('plus')}</summary><div class="mas">${foto ? pic(foto.path, 'ancha', foto.title || g.title, foto.pos) : ''}${b.pedir?.length ? html`<h3>Qué pedir</h3>${bullets(b.pedir)}` : ''}
+    <ul class="consejos">${[['pin', b.cerca], ['star', n], ['bag', b.precio], ['clock', b.reserva]].map(([i, t]) => t ? html`<li>${icon(i)}<span>${t}</span></li>` : '')}</ul>
+    <div class="row"><a class="btn ghost" href="${gmap(`${g.title}, ${b.lugar}`)}" target="_blank" rel="noopener">${icon('pin')} Ver en el mapa</a>${site(b.enlace)}</div></div></details>`;
+}
+export function comerPage(id, day) {
+  const c = city(id), all = c ? P.comida(S, id) : []; if (!all.length) return gone();
+  const del = day ? P.comida(S, id, day) : [], l = del.length ? del : all, e = c.editorial || {}, ver = l.map(g => g.body.verificado).sort()[0];
+  return html`${head('COMER Y TOMAR', del.length ? `${c.name} · ${D.weekday(day)} ${D.dayMonth(day)}` : c.name)}<div class="pad guia comer">
+    ${del.length ? html`<a class="btn ghost" href="#/comer/${id}" data-replace>Ver todo lo de ${c.name}</a>` : html`<section><h2 class="h">QUÉ SE COME ACÁ</h2>${e.platos?.length ? html`<ul class="dots-l">${e.platos.map(p => html`<li><b>${p.nombre}.</b> ${p.texto}</li>`)}</ul>` : html`<p>${e.food}</p>`}</section>`}
+    ${Object.entries(MESA).map(([k, t]) => { const x = l.filter(g => g.body.momento === k); return x.length ? html`<section><h2 class="h">${t}</h2>${x.map(g => local(g, c))}</section>` : ''; })}
+    <p class="dim">Puntajes, precios por persona y direcciones de Google Maps, revisados el ${D.dayMonth(ver).toLowerCase()} de ${ver.slice(0, 4)}. Antes de ir, conviene mirar el horario en el mapa.</p>${creditos(l.map(g => g.body.fotos?.[0]))}</div>`;
 }
 
 // ---------- Alternativas sin día asignado ----------

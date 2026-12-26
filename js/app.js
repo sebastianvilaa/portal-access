@@ -27,6 +27,7 @@ async function render(keep = false) {
   else if (a === 'ciudad') v = V.cityPage(b);
   else if (a === 'dia') v = guia.dayPage(b, d);
   else if (a === 'idea') v = guia.ideaPage(b);
+  else if (a === 'comer') v = guia.comerPage(b, q.get('dia'));
   else if (a === 'evento') v = V.eventPage(b);
   else if (a === 'alojamiento') v = V.lodgingPage(b);
   else if (a === 'pendientes') v = V.tasksPage(q);
@@ -48,7 +49,7 @@ async function render(keep = false) {
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
+  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', comer: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
