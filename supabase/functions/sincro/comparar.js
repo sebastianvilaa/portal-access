@@ -4,6 +4,7 @@
 //  2. Actividades de la app contra lo que el maestro dice en prosa.
 //  3. Frases nuevas, cambiadas o quitadas del maestro desde la última vez: si traen un dato, ese dato tiene que estar en la app.
 // "firme": un dato concreto no coincide. Si no es firme, es algo para mirar, y no genera avisos.
+// La prosa solo da algo firme cuando un mismo tramo nombra entero a un registro y lo contradice, o cuenta una compra que la app no tiene.
 export const plano = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export function huella(s) { // cyrb53
   let a = 0xdeadbeef, b = 0x41c6ce57; for (const c of String(s)) { const k = c.codePointAt(0); a = Math.imul(a ^ k, 2654435761); b = Math.imul(b ^ k, 1597334677); }
@@ -31,7 +32,13 @@ const estados = s => { const t = plano(s).replace(/\bno (comprad|confirmad|reser
 const MOMENTO = /\b(manana|mediodia|tarde|atardecer|noche|temprano|primero|antes|despues|no|sin|ya|cambi\w*|reemplaz\w*|elimin\w*|agreg\w*|suma\w*)\b/g;
 const TENTATIVO = /orientativ|tentativ|aprox|alternativ|opcional|referencia|propuesta|posible|sujeto|cotizaci|estimad|evaluar|candidat/;
 // Mayúsculas que no abren la frase: nombres de lugares y prestadores.
-const nombres = s => [...new Set([...s.matchAll(/(?<=[\p{L}\d,;:)»”]\s(?:[«“(])?)\p{Lu}[\p{L}'’]{2,}/gu)].map(m => plano(m[0]).replace(/['’]s?$/, '')).map(w => ALIAS[w] ?? w))].filter(w => !COMUN.has(w));
+const nombres = s => [...new Set([...s.matchAll(/(?<=[\p{L}\d,;:)»”]\s(?:[«“(])?)\p{Lu}[\p{L}'’]{2,}/gu)].map(m => plano(m[0]).replace(/['’]s?$/, '')).map(w => ALIAS[w] ?? w))].filter(w => !COMUN.has(w) && !SIGLAS.has(w));
+
+// Siglas, monedas y medios de pago que también van en mayúsculas, y frases sobre cómo se trabaja: no son lugares ni planes.
+const SIGLAS = new Set('usd eur gbp chf amex american express visa mastercard maestro paypal pdf pwa chatgpt claude supabase dropbox google maps whatsapp email web bank holiday get your guide getyourguide booking airbnb tripadvisor'.split(' '));
+const GESTION = /\b(criterio|app|aplicacion|supabase|chatgpt|claude|dropbox|sincroniz\w*|notificaci\w*|fuentes?|captura|cargar|cargad[oa]s?|registrad[oa]s?|documento maestro|conciliar|revalidar|consultad[oa])\b/;
+// Horas que no son la de la actividad: cierres, límites, encuentros.
+const AJENA = /(hasta|antes de|cierr\w*|cierre|abre\w*|apertura|desde|llegar|llegada|estar|encuentro|ingreso|puertas|cancel\w*|reembolso|cocina|pedidos?|salida|salir)\D{0,25}$/;
 
 /** Separa el documento en tablas y frases. */
 export function leer(md) {
@@ -192,7 +199,22 @@ export function comparar(md, app, base, descartadas = []) {
   // 3. Frases que cambiaron desde la última vez
   const clave = f => huella(plano(f.fila ? f.contexto + '|' + f.texto : f.texto)), ahora = new Map(m.frases.map(f => [clave(f), f])), antes = new Map((base?.frases ?? []).map(f => [f[0], f])), guardadas = []; let editoriales = 0, reflejadas = 0; const notas = [];
   const quitadas = [...antes.values()].filter(f => !ahora.has(f[0])).map(f => ({ k: f[0], texto: f[1], contexto: f[2], w: palabras(f[1]) })), usadas = new Set();
-  const universo = plano(JSON.stringify([app.events, app.lodgings, app.tasks, app.guides, app.documents, app.places, app.cities].map(l => l ?? []))), datos = t => ({ h: horas(t), d: fechas(t, y), i: importes(t), e: estados(t), n: nombres(t), q: (plano(t).match(MOMENTO) ?? []) });
+  const universo = plano(JSON.stringify([app.events, app.lodgings, app.tasks, app.guides, app.documents, app.places, app.cities].map(l => l ?? []))), datos = t => ({ h: horas(tramos(t).join('; ')), d: tramos(t).flatMap(x => fechas(x, y).filter(d => enViaje(d) || plazo(x))), i: importes(t), e: estados(t), n: nombres(t), q: (plano(t).match(MOMENTO) ?? []) });
+  // Las fechas de afuera del viaje cuentan cuándo se compró o se decidió algo; la hora que las acompaña, también. Un plazo para cancelar sí importa.
+  const primero = app.cities.map(c => c.arrives).sort()[0], ultimo = app.cities.map(c => c.departs).sort().at(-1), enViaje = d => d >= primero && d <= ultimo, plazo = t => /\b(hasta|vence\w*|limite|cancelacion)\b/.test(plano(t)), tramos = t => t.split(/;\s*|(?<=[^\d])\.\s+/).filter(x => { const d = fechas(x, y); return !d.length || d.some(enViaje) || plazo(x); });
+  const propias = t => [...new Set([...t.matchAll(/(?<![\d:,.])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])/g)].filter(m => !AJENA.test(plano(t.slice(0, m.index)))).map(m => m[1].padStart(2, '0') + ':' + m[2]))];
+  const entero = (x, t) => { const p = palabras(t); return (x.frase?.length > 6 && plano(t).includes(x.frase)) || (x.w.length > 1 && x.w.every(w => p.includes(w))); };
+  /** Un tramo que nombra a una sola actividad y dice de ella otra hora, otro día u otro estado. */
+  const contradice = t => {
+    for (const x of tramos(t)) {
+      if (TENTATIVO.test(plano(x))) continue; const l = fichas.filter(f => f.tbl === 'events' && !f.ruta && f.r.status !== 'cancelado' && entero(f, x)); if (l.length !== 1) continue;
+      const { r } = l[0], h = propias(x), d = [...new Set(fechas(x, y).filter(enViaje))], e = estados(x), suyo = horas(l[0].texto), que = [];
+      if (r.starts && h.length === 1 && !suyo.includes(h[0])) que.push('starts'); if (d.length === 1 && r.status === 'confirmado' && d[0] !== r.day && !AJENA.test(plano(x.slice(0, x.search(/\d{1,2}\/\d/))))) que.push('day');
+      if (e.length === 1 && ['confirmado', 'cancelado'].includes(e[0]) && !estadoOk(e[0], r.status)) que.push('status');
+      if (que.length) return { x: l[0], tramo: x.trim(), que };
+    }
+    return null;
+  };
   const menos = (a, b) => a.filter(x => !b.includes(x));
   for (const [k, f] of ahora) {
     const fila = [k, f.texto, f.contexto]; if (nuevo || antes.has(k) || fuera.has('frase:' + k)) { guardadas.push(fila); if (!nuevo && !antes.has(k)) cierra(f); continue; }
@@ -200,18 +222,20 @@ export function comparar(md, app, base, descartadas = []) {
     const a = datos(f.texto), b = previa ? datos(previa.texto) : { h: [], d: [], i: [], e: [], n: [], q: [] }, trae = { h: menos(a.h, b.h), d: menos(a.d, b.d), i: menos(a.i, b.i), e: menos(a.e, b.e), n: menos(a.n, b.n), q: previa ? menos(a.q, b.q) : a.q.filter(x => /cambi|reemplaz|elimin|agreg/.test(x)) }, saca = previa ? { h: menos(b.h, a.h), d: menos(b.d, a.d), i: menos(b.i, a.i), n: menos(b.n, a.n), q: menos(b.q, a.q) } : { h: [], d: [], i: [], n: [], q: [] };
     if (![...Object.values(trae), ...Object.values(saca)].some(x => x.length)) { editoriales++; notas.push(f.texto.slice(0, 160)); guardadas.push(fila); continue; }
     const t = f.texto; let rel = relacion(f.fila ? f.contexto + ' ' + t : t, { alojamientos: ['lodgings'], transportes: ['events'], actividades: ['events'] }[f.datos] ?? ['events', 'lodgings', 'tasks']); if (!rel.length && !f.fila) rel = relacion(f.contexto, ['events', 'lodgings', 'tasks']);
-    const suyo = rel.map(x => x.texto).join(' '), gastos = new Set(app.expenses.flatMap(x => x.amount == null ? [] : escritos(x))), ev = rel.filter(x => x.tbl === 'events'), enApp = new Set(horas(suyo));
-    const sinH = trae.h.filter(h => !enApp.has(h)), sinD = trae.d.filter(d => !suyo.includes(d) && !fechaDicha(suyo, d)), sinI = trae.i.filter(i => !gastos.has(i) && !importes(suyo).includes(i)), em = trae.e[0];
-    const malE = !!em && (ev.length ? !ev.some(x => estadoOk(em === 'descartado' ? 'cancelado' : em, x.r.status)) : !rel.length), sinN = trae.n.filter(n => !universo.includes(n)), momento = trae.q.length + saca.q.length > 0, sacaN = saca.n.filter(n => universo.includes(n) && !m.frases.some(g => plano(g.texto).includes(n)));
+    const suyo = rel.map(x => x.texto).join(' '), gastos = new Set(app.expenses.flatMap(x => x.amount == null ? [] : escritos(x))), ev = rel.filter(x => x.tbl === 'events'), enApp = new Set(horas(suyo)), choque = contradice(t), esta = x => !previa && universo.includes(x);
+    const sinH = trae.h.filter(h => !enApp.has(h) && !esta(h)), sinD = trae.d.filter(d => !suyo.includes(d) && !fechaDicha(suyo, d) && !esta(d)), pagado = estados(t).includes('confirmado') && !/referencia|anterior|original|descartad|estimad|\bno pagad|sin compra/.test(plano(t)), sinI = !pagado || importes(t).some(i => gastos.has(i)) ? [] : trae.i.filter(i => !gastos.has(i) && !importes(suyo).includes(i)), em = trae.e[0];
+    const malE = !!em && ev.some(x => entero(x, t)) && !ev.some(x => estadoOk(em === 'descartado' ? 'cancelado' : em, x.r.status)), sinN = trae.n.filter(n => !universo.includes(n)), momento = !!previa && trae.q.length + saca.q.length > 0, sacaN = saca.n.filter(n => universo.includes(n) && !m.frases.some(g => plano(g.texto).includes(n)));
     // El mismo dato, dicho en otra frase que ya estaba: no es nuevo para el maestro ni para la app.
-    if (!sinH.length && !sinD.length && !sinI.length && !malE && !sinN.length && !sacaN.length && !(momento && !(trae.h.length + trae.d.length + trae.i.length + trae.e.length))) { reflejadas++; guardadas.push(fila); continue; }
-    const tent = TENTATIVO.test(plano(t)), alta = em === 'confirmado' && !ev.length && sinD.length > 0, firme = !tent && (alta || ev.length + rel.filter(x => x.tbl === 'lodgings').length > 0 && (sinH.length + sinD.length > 0 || (malE && ev.length > 0 && (em === 'cancelado' || em === 'confirmado')) || (sinI.length > 0 && !!em))), r = ev[0] ?? rel[0], que = [sinH.length && 'horario', sinD.length && 'fecha', sinI.length && 'importe', malE && 'estado', (sinN.length || sacaN.length) && 'lugar o prestador', momento && 'orden o condición'].filter(Boolean);
+    if (!choque && !sinH.length && !sinD.length && !sinI.length && !malE && !sinN.length && !sacaN.length && !(momento && !(trae.h.length + trae.d.length + trae.i.length + trae.e.length))) { reflejadas++; guardadas.push(fila); continue; }
+    const alta = !choque && !ev.length && tramos(t).some(x => { const d = fechas(x, y).filter(enViaje), p = plano(x); return d.length === 1 && estados(x)[0] === 'confirmado' && !TENTATIVO.test(p) && !fichas.some(f => f.tbl !== 'expenses' && toca(f, x, palabras(x), []) >= .5); }), firme = !!choque || alta;
+    if (!firme && GESTION.test(plano(t))) { editoriales++; guardadas.push(fila); continue; }
+    const r = choque?.x ?? ev[0] ?? rel[0], que = choque ? choque.que.map(c => NOMBRE[c]) : [sinH.length && 'horario', sinD.length && 'fecha', sinI.length && 'importe', malE && 'estado', (sinN.length || sacaN.length) && 'lugar o prestador', momento && 'orden o condición'].filter(Boolean);
     if (previa) guardadas.push([previa.k, previa.texto, previa.contexto]); // sigue siendo la referencia hasta que se resuelva
     // Lo que ya marcó la comparación de ese mismo registro no se repite.
     const mias = difs.filter(d => d.tipo === 'dato' && rel.some(x => x.r.id === d.row_id || (d.tbl === 'expenses' && x.tbl === 'lodgings'))), dichos = mias.map(d => `${d.maestro}`).join(' ');
     if (mias.length && [...sinH, ...sinI, ...sinD].every(x => dichos.includes(x)) && !sinN.length && !sacaN.length && (!malE || mias.some(d => d.campo === 'status'))) continue;
     const ciudad = app.cities.find(c => plano(f.parrafo).includes(plano(c.name))), suelto = !sinH.length && !sinD.length && !sinI.length && !malE;
-    agrega({ clave: 'frase:' + k, tipo: 'texto del maestro', origen: 'maestro', tbl: r?.tbl ?? null, row_id: r?.r.id ?? null, campo: que.join(', '), titulo: alta && (sinH.length || sinD.length) ? `Falta en la app: ${t.slice(0, 60)}` : `${suelto && ciudad ? 'Itinerario de ' + ciudad.name : r ? quien(r.tbl, r.r) : f.sec}: ${que.join(', ')}`, maestro: t.slice(0, 600), antes: previa?.texto.slice(0, 600) ?? null, app: r && r.tbl === 'events' ? [r.r.day, r.r.starts, r.r.ends, r.r.status].filter(Boolean).join(' · ') : null, detalle: [...sinH, ...sinD, ...sinI, ...sinN].join(', ') || null, firme });
+    agrega({ clave: 'frase:' + k, tipo: alta ? 'falta en la app' : 'texto del maestro', origen: 'maestro', tbl: r?.tbl ?? null, row_id: r?.r.id ?? null, campo: que.join(', '), titulo: alta ? t.split(/[:,(]/)[0].slice(0, 60) : choque ? quien('events', r.r) : `${suelto && ciudad ? 'Itinerario de ' + ciudad.name : r ? quien(r.tbl, r.r) : f.sec}: ${que.join(', ')}`, maestro: (choque?.tramo ?? t).slice(0, 600), antes: previa?.texto.slice(0, 600) ?? null, app: r && r.tbl === 'events' ? [r.r.day, r.r.starts, r.r.ends, r.r.status].filter(Boolean).join(' · ') : null, detalle: [...sinH, ...sinD, ...sinI, ...sinN].join(', ') || null, firme });
   }
   function cierra(f) { const w = palabras(f.texto), v = quitadas.filter(q => !usadas.has(q.k)).find(q => q.w.filter(p => w.includes(p)).length / Math.max(1, new Set([...q.w, ...w]).size) >= .4); if (v) usadas.add(v.k); }
   function fechaDicha(t, d) { return new RegExp(`(?<!\\d)0?${+d.slice(8)}/0?${+d.slice(5, 7)}(?!\\d)`).test(t); }
