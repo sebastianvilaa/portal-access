@@ -287,10 +287,33 @@ test('pendientes: salen de las fichas, se cierran solos, conservan historial y n
   // Dos reservas para las mismas noches: una decisión, con el plazo más cercano, y un solo pendiente por dato repetido.
   const L = 'b0000000-0000-4000-8000-000000000001', base = { scope: 'solo', city_id: 'tres', checkin_date: '2040-03-08', checkout_date: '2040-03-10' };
   await load([{ tabla: 'lodgings', id: L, datos: { ...base, name: 'Albergue B', status: 'alternativa', details: { pendientes: ['Elegir alojamiento antes del 05/03', 'Confirmar camas'] } } }, { tabla: 'lodgings', id: '10000000-0000-4000-8000-000000000002', datos: { details: { pendientes: ['Elegir antes del 07/03', 'Confirmar camas'] } } }]);
-  const pick = await T(`area='alojamientos' and scope='solo' and state='abierta'`); assert.deepEqual(pick.map(x => x.kind).sort(), ['confirmacion', 'decision']); const one = pick.find(x => x.kind === 'decision'); assert.equal(one.title, 'Elegir alojamiento en Ciudad Tres: Albergue B o Hotel Solo'); assert.equal(one.due_on, '2040-03-04');
+  const pick = await T(`area='alojamientos' and scope='solo' and state='abierta'`); assert.deepEqual(pick.map(x => x.kind).sort(), ['confirmacion', 'decision']); const one = pick.find(x => x.kind === 'decision'); assert.equal(one.title, 'Elegir alojamiento en Ciudad Tres: Albergue B u Hotel Solo'); assert.equal(one.due_on, '2040-03-04');
   await load([{ tabla: 'lodgings', id: L, datos: { status: 'cancelado' } }]); assert.equal((await T(`id='${one.id}'`))[0].resolution, 'Quedó una sola reserva.');
   await pool.query(`update expenses set sync_state='conciliado'`); await load([{ tabla: 'expenses', id: '40000000-0000-4000-8000-000000000002', datos: { status: 'pagado' } }]); assert.equal((await T(`area='pagos'`))[0].resolution, 'Figura pagado.');
   await load([{ tabla: 'lodgings', id: '10000000-0000-4000-8000-000000000002', datos: { details: { pendientes: null } } }, { tabla: 'expenses', id: '40000000-0000-4000-8000-000000000002', datos: { status: 'pendiente' } }]);
+});
+test('elegir entre dos reservas: solo administra, no borra nada, avisa a tiempo y no suma las dos', async () => {
+  const A = '10000000-0000-4000-8000-000000000002', B = 'b0000000-0000-4000-8000-000000000002', G = i => `b0000000-0000-4000-8000-00000000001${i}`, c = await pool.connect(), q = async (t, a = []) => (await c.query(t, a)).rows;
+  const act = async (who, id, what) => { await q(`select set_config('request.jwt.claim.sub', $1, true)`, [who]); await q('savepoint x'); try { await q('select alojamiento_elegir($1,$2)', [id, what]); return 'ok'; } catch (e) { await q('rollback to x'); return e.message; } finally { await q(`select set_config('request.jwt.claim.sub', '', true)`); } };
+  const task = async k => (await q('select state, resolution, due_on, remind_at, reminded_at from tasks where key=$1', [k]))[0], K = 'elegir:tres:2040-03-08', st = async id => (await q('select status, details from lodgings where id=$1', [id]))[0], alt = async () => (await q('select alternative a from expenses where id in ($1,$2) order by id', [G(1), G(2)])).map(x => x.a);
+  try {
+    await q('begin'); await q(`insert into lodgings(id,scope,city_id,name,status,checkin_date,checkout_date,details) values ($1,'solo','tres','Otro Refugio','alternativa','2040-03-08','2040-03-10','{"cancela_gratis":"2040-03-01T23:59"}')`, [B]);
+    await q(`update lodgings set details = details || '{"cancela_gratis":"2040-02-20T15:00"}' where id=$1`, [A]);
+    await q(`insert into expenses(id,scope,city_id,category,concept,status,amount,currency,due_on,covers,alternative) values ($1,'solo','tres','Alojamiento','A','pendiente',10,'EUR','2040-02-15',array[$3::uuid],false), ($2,'solo','tres','Alojamiento','B','pendiente',20,'EUR',null,array[$4::uuid],true)`, [G(1), G(2), A, B]);
+    let t = await task(K); assert.deepEqual([t.state, t.due_on, t.remind_at.toISOString()], ['abierta', '2040-02-14', '2040-01-15T13:00:00.000Z'], 'la víspera del cobro llega antes; avisa un mes antes a las 10');
+    assert.equal((await q(`select private.aviso_decision((now() + interval '5 days')::date) > now() v`))[0].v, true); assert.equal((await q(`select private.aviso_decision(current_date - 3) v`))[0].v, null);
+    // El aviso dice hasta cuándo, sale una vez y deja programado el siguiente.
+    await q(`update tasks set remind_at = now() where key=$1`, [K]); assert.match((await q('select title from push_claim()')).map(x => x.title).join(), /Hotel Solo u Otro Refugio \(hasta el 14\/2\)/); assert.equal((await q('select title from push_claim()')).length, 0);
+    await q(`select set_config('portal.tareas','1',true)`); await q(`update tasks set remind_at = now() - interval '7 hours' where key=$1`, [K]); await q('select private.tareas_sync()'); t = await task(K); assert.deepEqual([t.remind_at.toISOString(), t.reminded_at], ['2040-01-15T13:00:00.000Z', null]);
+    for (const u of [ids.family, ids.budget, ids.outsider]) assert.match(await act(u, A, 'elegir'), /administra/);
+    assert.match(await act(ids.admin, B, 'cancelada'), /Primero/); assert.equal(await act(ids.admin, B, 'elegir'), 'ok');
+    assert.deepEqual([(await st(B)).status, (await st(A)).status, (await st(A)).details.descartada.por], ['confirmado', 'alternativa', B]); assert.deepEqual(await alt(), [true, false]);
+    assert.deepEqual([(await task(K)).state, (await task(K)).resolution], ['resuelta', 'Elegiste Otro Refugio.']); t = await task('cancelar:' + A); assert.deepEqual([t.state, t.due_on], ['abierta', '2040-02-14']);
+    assert.equal(await act(ids.admin, A, 'reabrir'), 'ok'); assert.equal((await task(K)).state, 'abierta'); assert.equal((await task('cancelar:' + A)).state, 'resuelta');
+    assert.equal(await act(ids.admin, A, 'elegir'), 'ok'); assert.deepEqual(await alt(), [false, true]); assert.equal(await act(ids.admin, B, 'cancelada'), 'ok');
+    const b = await st(B); assert.deepEqual([b.status, b.details.descartada, b.details.cancelacion.reemplazo, b.details.cancela_gratis], ['cancelado', undefined, A, '2040-03-01T23:59']); assert.equal((await task('cancelar:' + B)).resolution, 'Se canceló el alojamiento.');
+    assert.match(await act(ids.admin, A, 'elegir'), /Ya no hay otra/); assert.ok((await q(`select count(*)::int n from change_log where row_id=$1 and action='UPDATE'`, [B]))[0].n >= 3);
+  } finally { await q('rollback'); c.release(); }
 });
 test('pendientes: quién los ve, quién los cambia y las funciones de carga', async () => {
   const seen = async u => (await as(u, `select title, money, shared, scope from tasks where state='abierta'`)).rows; assert.deepEqual((await seen(ids.family)).map(x => x.title), ['Revisar documentos']); assert.deepEqual((await seen(ids.budget)).map(x => x.title).sort(), ['Pagar Casa', 'Revisar documentos']); assert.ok((await seen(ids.admin)).some(x => x.money));

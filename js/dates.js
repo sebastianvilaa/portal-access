@@ -29,6 +29,8 @@ export function range(a, b) {
   return ma === mb ? `${da} — ${db} ${mb}` : `${da} ${ma} — ${db} ${mb}`;
 }
 export const longDay = day => new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(noon(day));
+/** «4 de junio», para leer una fecha dentro de una frase. */
+export const dateText = day => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(noon(day));
 export const stamp = iso => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 export function duration(from, to) {
   const m = Math.round((to - from) / 60000), h = Math.floor(m / 60);
