@@ -2,12 +2,15 @@ import { addDays } from './dates.js';
 import { agenda } from './flow.js';
 
 /**
- * Guía de cada destino. Dos tipos de registro en la tabla guides, iguales para todas las ciudades:
+ * Guía de cada destino. Tres tipos de registro en la tabla guides, iguales para todas las ciudades:
  *
  * dia   body: { ciudad, dia, resumen, foto, estado: 'definido' | 'propuesta', recorrido: [lugar, …], bloques: [bloque, …] }
  *       bloque: { momento, titulo, nota, lugares: [lugar, …], cerca: [lugar, …], opciones: [lugar, …], consejos: [{ tipo, texto }], practico: [texto, …] }
  *       lugar: { evento: id } | { alojamiento: 'ingreso' | 'salida' } | { idea: id } | { nombre, texto, ver: [texto, …], duracion, lugar, estado, enlace, foto }
  * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace }
+ *
+ * comer body: { ciudad, momento: 'comer' | 'paso' | 'tomar' | 'ocasion', antojo, resumen, pedir: [texto, …], cerca, lugar, lat, lng, precio, puntaje, resenas, verificado, reserva, dias: [fecha, …], fotos, enlace }
+ *       antojo: la palabra con la que alguien lo buscaría (Pastas, Pizza, Pub, Tragos). dias: fechas en que queda de paso. En la ciudad, lo típico va en editorial.platos: [{ nombre, texto }].
  *
  * Horarios, estados y reservas salen siempre de events y lodgings: la guía los cita, nunca los copia. Lo que está en el itinerario
  * y la guía no nombra, o ya tiene un horario en otro momento, se ubica solo en su momento del día, así que un cambio de último minuto nunca queda escondido.
@@ -19,6 +22,8 @@ const VISITA = ['tour', 'actividad', 'comida'];
 export const esVisita = e => VISITA.includes(e.kind) && e.status !== 'cancelado';
 const visible = g => !g.body?.oculto;
 export const ideas = (data, city) => data.guides.filter(g => g.kind === 'idea' && g.body.ciudad === city && visible(g));
+/** Dónde comer y tomar algo, en el orden cargado. Con `day`, solo lo que queda de paso esa fecha. */
+export const comida = (data, city, day) => data.guides.filter(g => g.kind === 'comer' && g.body.ciudad === city && visible(g) && (!day || g.body.dias?.includes(day))).sort((a, b) => a.position - b.position);
 export const guiaDe = (data, city, day) => data.guides.find(g => g.kind === 'dia' && g.body.ciudad === city && g.body.dia === day && visible(g)) || null;
 
 /** Fechas de una ciudad: todas las de la estadía, tengan o no algo cargado, y las de los transportes que caen afuera. */

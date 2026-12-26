@@ -35,3 +35,7 @@ test('todas las fechas de la estadía', () => {
 test('recorrido en Google Maps, con las paradas del medio', () => {
   assert.equal(P.ruta(['Una'], 'X'), null); const q = new URL(P.ruta(['A', 'B', 'C'], 'X')).searchParams; assert.deepEqual([q.get('origin'), q.get('waypoints'), q.get('destination')], ['A, X', 'B, X', 'C, X']);
 });
+test('comer: respeta el orden cargado, filtra por día y saca lo oculto', () => {
+  const g = (id, position, body) => ({ id, position, kind: 'comer', body: { ciudad: 'uno', ...body } }), d = base([], [g('b', 2, { dias: ['2040-03-03'] }), g('a', 1), g('c', 3, { oculto: true, dias: ['2040-03-03'] }), g('d', 4, { ciudad: 'dos' })]);
+  assert.deepEqual(P.comida(d, 'uno').map(x => x.id), ['a', 'b']); assert.deepEqual(P.comida(d, 'uno', '2040-03-03').map(x => x.id), ['b']); assert.deepEqual(P.comida(d, 'uno', '2040-03-04'), []);
+});
