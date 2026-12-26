@@ -28,15 +28,24 @@ test('plan en curso: ni el que ya terminó ni el que está cancelado', () => {
   assert.deepEqual(['08:00', '09:30', '10:30', '12:30', '13:30'].map(at), [1, 1, 3, 3, 4]); assert.equal(L.current(l.slice(0, 1), new Date('2040-03-04T00:00:00Z')).id, 1); assert.equal(L.current([]), null);
 });
 test('próximo evento ignora cancelados y libres', () => { const e = (id, starts, status) => ({ id, starts, status, day: '2040-03-03', tz: 'UTC' }); assert.equal(L.nextEvent([e(1, '09:00', 'confirmado'), e(2, '11:00', 'cancelado'), e(3, '12:00', 'libre'), e(4, '13:00', 'confirmado')], new Date('2040-03-03T10:00:00Z')).e.id, 4); });
-test('totales: separa monedas, descuenta reintegros y excluye alternativas', () => { const x = (status, amount, currency, o) => ({ status, amount, currency, ...o }); assert.deepEqual(L.totals([x('pagado', 10, 'EUR'), x('pagado', 5, 'EUR', { refunded: 2 }), x('pagado', 7, 'GBP'), x('pendiente', 9, 'EUR', { alternative: true })]), { pagado: { EUR: 13, GBP: 7 }, pendiente: {}, estimado: {} }); });
-test('conversión: usa el débito real y no inventa monedas', () => { const r = { EUR: 0.5, ARS: 1000 }; assert.equal(L.convert(10, 'EUR', 'ARS', r), 20000); assert.equal(L.convert(10, 'CHF', 'USD', r), null); assert.equal(L.usd({ amount: 10, currency: 'EUR', usd_charged: 21 }, r), 21); });
+test('gastos en dólares: el débito real manda, lo convertido es aproximado y nada se inventa', () => {
+  const r = { EUR: 0.5, GBP: 0.8, ARS: 1000 }, v = (o, x = r) => L.value({ amount: 10, currency: 'EUR', status: 'pagado', ...o }, x);
+  assert.equal(L.convert(10, 'EUR', 'ARS', r), 20000); assert.equal(L.convert(10, 'CHF', 'USD', r), null);
+  assert.deepEqual([v({}).usd, v({}).approx], [20, true]); assert.deepEqual([v({ usd_charged: 21 }).usd, v({ usd_charged: 21 }).approx, v({ usd_charged: 21 }, null).usd], [21, false, 21]);
+  assert.deepEqual([v({ currency: 'USD' }, null).usd, v({ currency: 'USD' }).approx, v({ currency: 'USD', status: 'estimado' }).approx], [10, false, true]);
+  assert.equal(v({ refunded: 4 }).usd, 12); assert.deepEqual([v({ usd_charged: 20, refunded: 5 }).usd, v({ usd_charged: 20, refunded: 5 }).approx], [10, true]); assert.deepEqual([v({ usd_charged: 20, refunded: 10 }).usd, v({ usd_charged: 20, refunded: 10 }).approx], [0, false]);
+  assert.equal(v({ currency: 'CHF' }).usd, null); assert.equal(v({}, null).usd, null); assert.deepEqual(v({ amount: null }), { usd: null, falta: true });
+});
+test('totales del presupuesto: conserva monedas, descuenta reintegros, excluye alternativas y dice qué falta', () => {
+  const x = (concept, amount, currency, o) => ({ concept, status: 'pagado', amount, currency, ...o }), r = { EUR: 0.5, GBP: 0.8 };
+  const s = L.sum([x('a', 10, 'EUR', { refunded: 2 }), x('b', 8, 'GBP', { usd_charged: 11 }), x('c', 100, 'EUR', { alternative: true }), x('d', null, 'EUR'), x('e', 5, 'CHF'), x('f', 7, 'USD')], r);
+  assert.deepEqual([s.usd, s.approx, s.own, s.n, s.faltan.map(e => e.concept), s.sinCotizacion.map(e => e.concept)], [34, true, { EUR: 8, GBP: 8, CHF: 5, USD: 7 }, 5, ['d'], ['e']]);
+  assert.deepEqual([L.sum([], r).usd, L.sum([x('b', 8, 'GBP', { usd_charged: 11 })], null).approx], [0, false]);
+});
 test('funciones por persona', () => { assert.equal(L.feature({ role: 'family', flags: { x: false } }, { flags: { x: true } }, 'x'), false); assert.equal(L.feature({ role: 'family', flags: {} }, { flags: { x: true } }, 'x'), true); assert.equal(L.feature({ role: 'family' }, {}, 'x'), false); });
 test('las plantillas escapan todo', () => assert.equal(String(html`<b title="${'"x'}">${'<img onerror=1>'}</b>`), '<b title="&quot;x">&lt;img onerror=1&gt;</b>'));
-test('la copia sin importes solo aparece para quien no ve el original', async () => {
-  const { withoutCopies, COPY } = await import('../js/logic.js');
-  const original = { id: 'o', event_id: 'e', passenger: 'Uno', has_prices: true, source: 'x' }, copia = { id: 'c', event_id: 'e', passenger: 'Uno', has_prices: false, source: COPY }, otra = { ...copia, id: 'd', passenger: 'Dos' };
-  assert.deepEqual(withoutCopies([original, copia, otra]).map(d => d.id), ['o', 'd']);
-  assert.deepEqual(withoutCopies([copia, otra]).map(d => d.id), ['c', 'd']);
+test('las copias sin importes no se ofrecen: queda solo el original', () => {
+  const o = { id: 'o', source: 'Dropbox, original' }, n = { id: 'n', source: null }; assert.deepEqual(L.originals([o, { id: 'c', source: L.COPY }, n]).map(d => d.id), ['o', 'n']);
 });
 
 test('documentos: un billete cubre varios vuelos y respeta quién viaja', () => {
