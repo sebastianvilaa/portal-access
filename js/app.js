@@ -4,6 +4,7 @@ import * as store from './store.js';
 import { S, me, settings, change, kv } from './store.js';
 import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed, takenOn } from './ui.js';
 import * as V from './views.js';
+import * as guia from './guia.js';
 import * as portada from './portada.js';
 import * as fit from './fit.js';
 import * as G from './grupo.js';
@@ -15,12 +16,17 @@ let rates = null, offline = { total: 0, have: 0 }, redraw = 0, moment = '';
 
 // ---------- Navegación ----------
 const route = () => { const [p, q] = (location.hash.slice(2) || 'inicio').split('?'); return { p: p.split('/').map(decodeURIComponent), q: new URLSearchParams(q) }; };
+/** Al volver atrás, cada pantalla se abre donde se la dejó. Una visita nueva empieza arriba. */
+const dejadas = new Map(); let visita = null; if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+function place() { let n = history.state?.n; if (!n) { n = uuid(); history.replaceState({ n }, ''); } visita = n; return dejadas.get(n) || 0; }
 async function render(keep = false) {
   if (!auth.user || (!me() && !S.legacy)) return;
-  const { p: [a, b], q } = route(), y = keep ? scrollY : 0, turn = ++redraw; let v; moment = V.moment();
+  const { p: [a, b, d], q } = route(), y = keep ? scrollY : place(), turn = ++redraw; let v; moment = V.moment();
   if (S.legacy) v = V.legacy(b);
   else if (a === 'viaje') v = V.trip(q);
   else if (a === 'ciudad') v = V.cityPage(b);
+  else if (a === 'dia') v = guia.dayPage(b, d);
+  else if (a === 'idea') v = guia.ideaPage(b);
   else if (a === 'evento') v = V.eventPage(b);
   else if (a === 'alojamiento') v = V.lodgingPage(b);
   else if (a === 'pendientes') v = V.tasksPage(q);
@@ -38,11 +44,11 @@ async function render(keep = false) {
     const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
     if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat || ''; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
     main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
-    window.scrollTo(0, y); fit.refit(); if (!keep) fit.forget();
+    window.scrollTo(0, y); if (!keep && !y && q.get('ver')) $('#' + CSS.escape(q.get('ver')), main)?.scrollIntoView(); fit.refit(); if (!keep) fit.forget();
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
+  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', evento: 'viaje', alojamiento: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
@@ -131,7 +137,7 @@ function factsOf(r) {
 function showPause() { const b = $('[data-act=fact-pause]', main); if (!b) return; const off = !!calm(); b.innerHTML = String(icon(off ? 'play' : 'pause')); b.setAttribute('aria-label', off ? 'Pasar solas' : 'Pausar'); b.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches; }
 fit.onFit(() => main.querySelectorAll('.cover .pic.in,.hero.front .pic.in').forEach(i => portada.tone(i, i.closest('.cover,.hero'), true)));
 let ticking = false;
-addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
+addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; if (visita && history.state?.n === visita) dejadas.set(visita, scrollY); document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
 addEventListener('hashchange', () => { if (location.hash.startsWith('#/s/')) return location.reload(); closeSheet(); render(); });
 
 // ---------- Datos externos: solo se guardan con fecha y fuente ----------
@@ -277,7 +283,7 @@ const copyKey = (mail, key) => ({ label: 'Copiar datos', run: () => navigator.cl
 const F = {
   event(e) {
     const d = e?.details || {}, v = { status: 'planificado', kind: 'actividad', day: today(), tz: V.city(here())?.tz, city_id: here(), ...e, asientos: d.asientos, equipaje: d.equipaje, terminal: d.terminal, notas: d.notas, salida_alojamiento: d.salida_alojamiento };
-    form(e ? 'Editar' : 'Agregar al itinerario', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['vuelo', 'tren', 'traslado', 'tour', 'actividad', 'comida', 'libre']], ['status', 'Estado', 'select', ST], ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true], ['starts', 'Hora de inicio', 'time'], ['part', 'Sin hora: momento del día', 'select', ['', 'Mañana', 'Mediodía', 'Tarde', 'Noche']], ['tz', 'Zona horaria', 'select', TZ()], ['end_day', 'Fecha de fin', 'date'], ['ends', 'Hora de fin', 'time'], ['end_tz', 'Zona horaria de fin', 'select', ['', ...TZ()]], ['place', 'Lugar o punto de encuentro'], ['provider', 'Proveedor'], ['description', 'Descripción', 'area'], ['asientos', 'Asientos'], ['equipaje', 'Equipaje'], ['terminal', 'Terminal'], ['salida_alojamiento', 'Hora sugerida para salir del alojamiento', 'time'], ['notas', 'Notas (sin importes: las ve toda la familia)', 'area'], ['source', 'Fuente del dato']], v, async o => {
+    form(e ? 'Editar' : 'Agregar al itinerario', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['vuelo', 'tren', 'traslado', 'tour', 'actividad', 'comida', 'libre']], ['status', 'Estado', 'select', ST], ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true], ['starts', 'Hora de inicio', 'time'], ['part', 'Sin hora: momento del día', 'select', ['', 'Mañana', 'Mediodía', 'Tarde', 'Atardecer', 'Noche']], ['tz', 'Zona horaria', 'select', TZ()], ['end_day', 'Fecha de fin', 'date'], ['ends', 'Hora de fin', 'time'], ['end_tz', 'Zona horaria de fin', 'select', ['', ...TZ()]], ['place', 'Lugar o punto de encuentro'], ['provider', 'Proveedor'], ['description', 'Descripción', 'area'], ['asientos', 'Asientos'], ['equipaje', 'Equipaje'], ['terminal', 'Terminal'], ['salida_alojamiento', 'Hora sugerida para salir del alojamiento', 'time'], ['notas', 'Notas (sin importes: las ve toda la familia)', 'area'], ['source', 'Fuente del dato']], v, async o => {
       const details = { ...d }; for (const k of ['asientos', 'equipaje', 'terminal', 'notas', 'salida_alojamiento']) { if (o[k]) details[k] = o[k]; else delete details[k]; delete o[k]; }
       const row = { ...o, details, scope: e?.scope || scopeOf(o.city_id) };
       if (e?.starts && o.starts && (e.starts !== o.starts || e.ends !== o.ends)) row.previous = { starts: e.starts, ends: e.ends, source: o.source };
@@ -351,7 +357,7 @@ async function slides() {
 // ---------- Acciones ----------
 const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
-  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
+  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, ahora: () => $('#ahora', main)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }), tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   photo: async b => { (await viewer()).open(b.t, b.id, +b.n, V.admin(), () => render(true)); },
   'add-photos': async b => { const l = await pick('image/*', true); if (!l.length) return; await (await viewer()).add(b.t, b.id, l); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
