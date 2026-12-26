@@ -7,19 +7,20 @@ import * as V from './views.js';
 import * as guia from './guia.js';
 import * as portada from './portada.js';
 import * as fit from './fit.js';
+import { holdView } from './sitio.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
 const main = $('#main'), gate = $('#gate'); fit.start();
-let rates = null, offline = { total: 0, have: 0 }, redraw = 0, moment = '';
+let rates = null, offline = { total: 0, have: 0 }, redraw = 0, moment = '', shown = '', owed = false, trying = 0, again = false;
 
 // ---------- Navegación ----------
 const route = () => { const [p, q] = (location.hash.slice(2) || 'inicio').split('?'); return { p: p.split('/').map(decodeURIComponent), q: new URLSearchParams(q) }; };
 /** Al volver atrás, cada pantalla se abre donde se la dejó. Una visita nueva empieza arriba. */
 const dejadas = new Map(); let visita = null; if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 function place() { let n = history.state?.n; if (!n) { n = uuid(); history.replaceState({ n }, ''); } visita = n; return dejadas.get(n) || 0; }
-async function render(keep = false) {
+async function render(keep = false, back = false) {
   if (!auth.user || (!me() && !S.legacy)) return;
   const { p: [a, b, d], q } = route(), y = keep ? scrollY : place(), turn = ++redraw; let v; moment = V.moment();
   if (S.legacy) v = V.legacy(b);
@@ -40,12 +41,15 @@ async function render(keep = false) {
   else if (a === 'bienvenida') v = V.welcome(await setup());
   else v = V.home();
   if (turn !== redraw) return;
+  const code = location.hash + '\n' + v; owed = false;
+  if (back && code === shown && main.firstChild) return; // nada de lo que se está viendo cambió: no se toca la pantalla
+  shown = code; const kept = back ? holdView(main) : null;
   const draw = () => {
-    const old = $('#map', main); main.innerHTML = String(v); main.insertAdjacentHTML('beforeend', String(html`<button class="ver" data-act="update">Versión ${VERSION}</button>`)); main.dataset.view = a;
+    const old = $('#map', main); main.innerHTML = String(v); main.insertAdjacentHTML('beforeend', String(html`<p id="al-dia"></p><button class="ver" data-act="update">Versión ${VERSION}</button>`)); fresh(); main.dataset.view = a;
     const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
     if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat || ''; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
     main.querySelectorAll('.pills').forEach(p => { const c = $('[aria-current=true]', p); if (c) p.scrollLeft = c.offsetLeft - (p.clientWidth - c.offsetWidth) / 2; });
-    window.scrollTo(0, y); if (!keep && !y && q.get('ver')) $('#' + CSS.escape(q.get('ver')), main)?.scrollIntoView(); fit.refit(); if (!keep) fit.forget();
+    window.scrollTo(0, y); kept?.(); if (!keep && !y && q.get('ver')) $('#' + CSS.escape(q.get('ver')), main)?.scrollIntoView(); fit.refit(); if (!keep) fit.forget();
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
@@ -55,15 +59,23 @@ async function render(keep = false) {
 }
 /** Vuelve a dibujar en segundo plano, salvo que haya una hoja abierta o algo a medio escribir. */
 const typing = () => { const e = document.activeElement; return main.contains(e) && e.matches('input:not([type=checkbox]),textarea') && !!e.value; };
-const paint = () => { if (!$('#sheet').open && !$('#stage') && !typing()) render(true); };
-/** Con la app a la vista o recién retomada, también sin conexión: el día, el próximo plan y la cuenta regresiva no quedan viejos. */
-function tick() {
-  if (document.hidden || !auth.user || !gate.hidden || S.legacy) return;
-  if (V.moment() !== moment) paint();
-  const e = $('[data-soon]', main); if (e) $('span', e).textContent = D.duration(Date.now(), new Date(e.dataset.soon)) || 'instantes';
-  const n = V.now(); if ((n.name === 'durante' || n.days <= 1) && !document.body.classList.contains('off') && Date.now() - new Date(S.at || 0) > 3e5) refresh();
+const paint = () => { if ($('#sheet').open || $('#stage') || $('#viewer') || typing()) owed = true; else render(true, true); };
+const settle = () => setTimeout(() => { if (owed && auth.user && gate.hidden) paint(); }, 300);
+$('#sheet').addEventListener('close', settle); main.addEventListener('focusout', settle);
+/** Cuándo se comprobó por última vez que esto es lo último. Si no se pudo, lo dice en vez de darlo por actualizado. */
+function fresh() {
+  const off = document.body.classList.contains('off'), at = S.at ? D.stamp(S.at) : '', el = $('#al-dia', main);
+  if (el) el.textContent = !at ? '' : off ? `Copia del ${at}` : Date.now() - new Date(S.at) > 9e4 ? `Buscando cambios · copia del ${at}` : `Al día · ${at}`;
+  if (off) $('#off').textContent = `${navigator.onLine ? 'No se pudo actualizar' : 'Sin conexión'} · datos del ${at || 'teléfono'}`;
 }
-setInterval(tick, 3e4);
+/** Con la app a la vista o recién retomada, también sin conexión: el día, el próximo plan y la cuenta regresiva no quedan viejos. */
+function tick(e) {
+  if (document.hidden || !auth.user || !gate.hidden || S.legacy) return;
+  if (V.moment() !== moment || owed) paint();
+  const c = $('[data-soon]', main); if (c) $('span', c).textContent = D.duration(Date.now(), new Date(c.dataset.soon)) || 'instantes';
+  refresh(false, !!e); // pregunta si hay novedades: pesa menos de un kilobyte y baja solo lo que cambió
+}
+setInterval(() => tick(), 3e4);
 async function moreView(b, q) {
   if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
   if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
@@ -452,15 +464,19 @@ const keepDownloaded = () => fetching ||= (async () => {
   const st = await store.offlineState(); if (prefs.get().mantener === undefined && st.total && st.have >= st.total * 0.8) prefs.set({ mantener: true }); // ya lo había descargado
   if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
 })().catch(() => {}).finally(() => { fetching = null; });
-async function refresh(first) {
-  const before = store.shape(true), off = document.body.classList.contains('off');
+async function refresh(first, now) {
+  if (trying && Date.now() - trying < 3e4) { again ||= !!now; return; } trying = Date.now(); fresh();
+  const old = S, before = store.shape(true), off = document.body.classList.contains('off');
   // Solo se redibuja si algo cambió: así no se cierran secciones ni se pierde el lugar cada vez que se vuelve a la app.
-  try { await store.sync(); await opening; document.body.classList.remove('off'); if (!gate.hidden) enter(); else if (off || store.shape(true) !== before || location.hash === '#/mas/offline') paint(); keepDownloaded(); keepPush().catch(() => {}); }
-  catch (e) {
-    if (e instanceof store.NoAccess) return leave(denied);
+  try {
+    await store.sync(); await opening; trying = 0; document.body.classList.remove('off'); const moved = S !== old && store.shape(true) !== before;
+    if (!gate.hidden) enter(); else if (off || moved || location.hash === '#/mas/offline') paint();
+    fresh(); if (first || off || moved) { document.title = settings().title || 'Portal'; keepDownloaded(); } keepPush().catch(() => {});
+  } catch (e) {
+    trying = 0; if (e instanceof store.NoAccess) return leave(denied);
     if (!auth.user) return; // la sesión venció: ya se muestra el ingreso
-    document.body.classList.add('off'); if (first && gate.hidden === false) gateOn(e instanceof Offline ? 'Sin conexión y sin una copia guardada en este teléfono.' : 'No se pudo cargar. Probá de nuevo.');
-  }
+    document.body.classList.add('off'); fresh(); if (first && gate.hidden === false) gateOn(e instanceof Offline ? 'Sin conexión y sin una copia guardada en este teléfono.' : 'No se pudo cargar. Probá de nuevo.');
+  } finally { if (again) { again = false; if (auth.user) refresh(); } } // volvió a la pantalla o la señal mientras se comprobaba
 }
 auth.onExpire(async () => { const n = await store.lock(); gateOn(`Tu sesión venció. Ingresá de nuevo.${n ? ' Lo que no se llegó a enviar sigue guardado en este teléfono.' : ''}`); });
 $('#form').onsubmit = async e => {
@@ -468,8 +484,8 @@ $('#form').onsubmit = async e => {
   try { await auth.login($('#email').value.trim(), pw); await store.claim(); await store.sync(); enter(); keepPush().catch(() => {}); }
   catch (x) { if (auth.user) await auth.logout(); gateOn(x instanceof store.NoAccess ? denied : x instanceof Offline ? 'No hay conexión.' : x instanceof ApiError && x.status < 500 ? 'No se pudo ingresar. Verificá tus datos.' : 'El servicio no responde. Probá más tarde.'); } finally { go.disabled = false; }
 };
-addEventListener('online', () => refresh()); addEventListener('offline', () => document.body.classList.add('off'));
-document.addEventListener('visibilitychange', () => { if (document.hidden || !auth.user || !gate.hidden) return; tick(); if (Date.now() - new Date(S.at || 0) > 6e4) refresh(); });
+addEventListener('online', () => refresh(false, true)); addEventListener('offline', () => { document.body.classList.add('off'); fresh(); });
+document.addEventListener('visibilitychange', tick); addEventListener('pageshow', e => { if (e.persisted) tick(); });
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) portada.pause(); else if (portada.rested() && auth.user && gate.hidden) newCover(true).then(() => { if (['', 'inicio'].includes(route().p[0] || '') && !$('#sheet').open && !$('#stage')) render(true); }); });
 

@@ -40,42 +40,50 @@ const TABLES = {
   missions: 'select=*&order=position', journal: 'select=*&order=day.desc,created_at.desc', reminders: 'select=*&order=fires_at',
   members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*', tasks: 'select=*&order=title', flight_status: 'select=*',
 };
-const blank = () => ({ ...Object.fromEntries(Object.keys(TABLES).map(t => [t, []])), at: null, legacy: null });
+const blank = () => ({ ...Object.fromEntries(Object.keys(TABLES).map(t => [t, []])), at: null, legacy: null, marcas: {} });
 export let S = blank();
 export const me = () => S.members.find(m => m.user_id === auth.user?.id) || null;
 export const settings = () => S.settings[0]?.data || {};
-export const loadCache = async () => { const c = await kv.get('snap'); if (c) S = { ...blank(), ...c }; return !!c; };
+export const loadCache = async () => { const c = await kv.get('snap'), at = await kv.get('at'); if (c) S = { ...blank(), ...c, at: at > c.at ? at : c.at }; return !!c; };
 export class NoAccess extends Error {}
 const missing = e => e instanceof ApiError && (e.status === 404 || ['42P01', 'PGRST205'].includes(e.code));
 
 // Una sincronización por vez: un cambio hecho mientras se lee la base sigue en la cola y no se pierde de vista.
 let line = Promise.resolve();
 export const sync = () => line = line.catch(() => {}).then(pull);
+/** Qué cambió desde la última vez. Las bases anteriores no lo informan: ahí se baja todo. */
+const news = () => db.rpc('novedades', {}).catch(e => { if (missing(e)) return null; throw e; });
 async function pull() {
-  const e0 = era; let members;
-  try { members = await db.list('members', TABLES.members); }
-  catch (e) {
-    still(e0); if (!missing(e)) throw e;
-    const rows = await db.list('portal_content', 'select=id,title,body&order=id'); // base todavía sin migrar
-    if (!rows.length) throw new NoAccess();
-    S = { ...blank(), legacy: rows, at: new Date().toISOString() }; await kv.set('snap', S); return;
+  const e0 = era; let marks = await news(), members = S.members; still(e0);
+  const changed = t => !marks || marks[t] !== S.marcas[t];
+  if (changed('members') || !members.length) {
+    try { members = await db.list('members', TABLES.members); }
+    catch (e) {
+      still(e0); if (!missing(e)) throw e;
+      const rows = await db.list('portal_content', 'select=id,title,body&order=id'); // base todavía sin migrar
+      if (!rows.length) throw new NoAccess();
+      S = { ...blank(), legacy: rows, at: new Date().toISOString() }; await kv.set('snap', S); return;
+    }
   }
   if (!members.some(m => m.user_id === auth.user.id)) { await wipe(); throw new NoAccess(); } // acceso revocado: no queda copia local
-  await flush();
-  const names = Object.keys(TABLES).filter(t => t !== 'members');
+  if ((await queued()).length) { await flush(); marks = marks && await news(); }
+  // Las huellas se leyeron antes que las filas: un cambio que entre en el medio se vuelve a bajar en la próxima, nunca se pierde.
+  const names = Object.keys(TABLES).filter(t => t !== 'members' && changed(t)), fresh = names.length || changed('members');
+  if (!fresh) { still(e0); S.at = new Date().toISOString(); await kv.set('at', S.at); return; }
   const got = await Promise.all(names.map(t => db.list(t, TABLES[t]))); still(e0);
-  const next = { ...blank(), members, at: new Date().toISOString() };
+  const wait = await queued(); still(e0);
+  const old = S, next = { ...S, members, legacy: null, at: new Date().toISOString(), marcas: { ...marks } };
   names.forEach((t, i) => { next[t] = got[i]; }); next.documents = originals(next.documents);
   // Un documento que dejó de estar permitido tampoco queda en el teléfono.
   const allowed = new Set(paths(next)), gone = new Set();
+  S = next; for (const o of wait) apply(o);
   for (const key of await tx('blobs', 'readonly', s => s.getAllKeys())) {
     const p = key.slice(key.indexOf(':') + 1);
     if (!key.startsWith(auth.user.id + ':') || (!allowed.has(p) && !(await queued()).some(o => o.path === p))) { await tx('blobs', 'readwrite', s => s.delete(key)); URL.revokeObjectURL(urls.get(p)); urls.delete(p); gone.add(p); }
   }
+  still(e0); await kv.set('snap', S);
   // Si se reemplazó un archivo que estaba guardado, el nuevo ocupa su lugar sin esperar otra descarga.
-  const fresh = next.documents.filter(d => d.path && gone.has(S.documents.find(o => o.id === d.id)?.path)).map(d => d.path);
-  const wait = await queued(); still(e0); S = next; for (const o of wait) apply(o);
-  await kv.set('snap', S); for (const p of fresh) file(p).catch(() => {});
+  for (const d of S.documents) if (d.path && gone.has(old.documents.find(o => o.id === d.id)?.path)) file(d.path).catch(() => {});
 }
 export const paths = s => [...new Set([
   ...s.cities.flatMap(c => [c.cover_path, c.hero_path, ...[...(c.editorial?.photos || []), ...(c.editorial?.portada || [])].map(p => p?.path)]), ...(s.settings[0]?.data?.media || []), ...s.lodgings.map(l => l.photo_path), ...[...s.lodgings.filter(l => l.status !== 'cancelado'), ...s.events].flatMap(r => [r.details?.foto, r.details?.ilustrativa?.path, ...(r.details?.fotos || []).map(p => p?.path)]), ...s.guides.filter(g => ['dia', 'idea', 'comer'].includes(g.kind)).flatMap(g => fotos(g.body).map(p => p.path)), ...s.documents.map(d => d.path),
@@ -105,7 +113,7 @@ const keyOf = { place_votes: ['place_id', 'user_id'], push_subscriptions: ['endp
 const same = (t, a, b) => (keyOf[t] || ['id']).every(c => a[c] === b[c]);
 export const queued = async () => (await tx('outbox', 'readonly', s => s.getAll())).filter(o => o.uid === auth.user?.id);
 function apply(o) {
-  const l = S[o.table]; if (!l) return;
+  const l = S[o.table]; if (!l) return; S.marcas = { ...S.marcas, [o.table]: null }; // hasta que la base lo confirme, esta tabla se vuelve a leer
   const i = l.findIndex(r => same(o.table, r, o.match || o.row));
   if (o.op === 'insert' && i < 0) l.push({ ...o.row, _local: true });
   if (o.op === 'update' && i >= 0) l[i] = { ...l[i], ...o.patch, _local: true, ...(o.version && { version: o.version + 1 }) }; // así un segundo cambio seguido no choca con el primero
@@ -132,9 +140,9 @@ export async function quick(o, settled = () => {}, failed = () => {}) {
   const n = await note(o), before = shape();
   sync().then(async () => { if (shape() !== before) settled(); if ((await queued()).some(x => x.n === n && x.error)) failed(); }, () => {});
 }
-const MINOR = ['at', '_local', 'version', 'updated_at', 'created_at'];
+const MINOR = ['at', 'marcas', '_local', 'version', 'updated_at', 'created_at'];
 /** Resumen de lo cargado, para saber si algo cambió. Con `all` cuenta también lo que no altera el contenido. */
-export const shape = all => JSON.stringify(S, (key, v) => (all ? key === 'at' : MINOR.includes(key)) ? undefined : v);
+export const shape = (all, s = S) => JSON.stringify(s, (key, v) => (all ? key === 'at' || key === 'marcas' : MINOR.includes(key)) ? undefined : v);
 /** Se cortó la conexión justo después de guardar: la base ya tiene el cambio y no es un conflicto. */
 const flat = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().filter(x => v[x] != null).map(x => [x, flat(v[x])])) : Array.isArray(v) ? v.map(flat) : v ?? null;
 const equal = (a, b) => JSON.stringify(flat(a)) === JSON.stringify(flat(b)) || (typeof a === 'string' && typeof b === 'string' && /^\d{4}-\d\d-\d\dT/.test(a) && +new Date(a) === +new Date(b));
