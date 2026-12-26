@@ -10,7 +10,7 @@ import { agenda } from './flow.js';
  * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace }
  *
  * Horarios, estados y reservas salen siempre de events y lodgings: la guía los cita, nunca los copia. Lo que está en el itinerario
- * y la guía no nombra se ubica solo en su momento del día, así que un cambio de último minuto nunca queda escondido.
+ * y la guía no nombra, o ya tiene un horario en otro momento, se ubica solo en su momento del día, así que un cambio de último minuto nunca queda escondido.
  */
 export const MOMENTOS = ['manana', 'mediodia', 'tarde', 'atardecer', 'noche'];
 const TOPE = ['12:00', '15:00', '19:00', '21:00', '24:00'];
@@ -38,7 +38,7 @@ export function armar(data, { day, city }) {
   for (const g of guias) for (const b of g.body.bloques || []) {
     const c = data.cities.find(x => x.id === g.body.ciudad); let key = '';
     const items = (b.lugares || []).map(x => {
-      const i = x.evento ? take(rows.find(r => r.e?.id === x.evento)) : x.alojamiento ? take(rows.find(r => r.s?.type === (x.alojamiento === 'ingreso' ? 'in' : 'out') && r.s.l.city_id === c.id && r.s.l.status !== 'alternativa')) : { x, key };
+      const i = x.evento ? take(rows.find(r => r.e?.id === x.evento && !(esVisita(r.e) && r.e.starts && momentoDe(r.e.starts) !== b.momento))) : x.alojamiento ? take(rows.find(r => r.s?.type === (x.alojamiento === 'ingreso' ? 'in' : 'out') && r.s.l.city_id === c.id && r.s.l.status !== 'alternativa')) : { x, key };
       if (i) key = i.key; return i;
     }).filter(Boolean);
     blocks.push({ ...b, city: c.id, items });

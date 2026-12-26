@@ -25,6 +25,10 @@ test('ocultar un día o una alternativa la saca de la vista', () => {
   const i = { id: 'i', kind: 'idea', body: { ciudad: 'uno' } }, d = base([], [dia([], { oculto: true }), i, { ...i, id: 'j', body: { ciudad: 'uno', oculto: true } }]);
   assert.equal(P.guiaDe(d, 'uno', '2040-03-03'), null); assert.deepEqual(P.ideas(d, 'uno').map(x => x.id), ['i']);
 });
+test('una visita con horario en otro momento deja su lugar previsto', () => {
+  const g = [dia([{ momento: 'manana', lugares: [{ evento: 'castillo' }] }, { momento: 'tarde', lugares: [{ nombre: 'Paseo' }] }])], donde = e => P.armar(base([e], g), { day: '2040-03-03', city: 'uno' }).blocks.filter(b => ids(b).includes('castillo')).map(b => b.momento);
+  assert.deepEqual(donde(ev('castillo', { part: 'Mañana' })), ['manana']); assert.deepEqual(donde(ev('castillo', { starts: '15:00' })), ['tarde']);
+});
 test('todas las fechas de la estadía', () => {
   const d = base([]); assert.deepEqual(P.fechas(d, cities[0]), ['2040-03-02', '2040-03-03', '2040-03-04', '2040-03-05']);
 });
