@@ -601,5 +601,8 @@ test('indicaciones: en el transporte, en el alojamiento, en la guía, sin conexi
   await go(p, '#/alojamiento/' + casa); assert.equal(await p.$('.caminos details[open]'), null);
   await go(p, '#/dia/uno/2040-03-02'); await p.click('.sitio summary:has-text("Al centro")'); await p.click('.sitio .btn:has-text("Cómo ir")'); await p.waitForSelector('#llegada .pasos');
   assert.doesNotMatch((await stored(p)).txt, /Sendero reservado/); await p.evaluate(() => navigator.serviceWorker.ready); await p.context().setOffline(true); await p.reload(); await p.waitForSelector('#llegada .pasos'); assert.match(await text(p), /Tranvía 9/);
+  // Con dos reservas sin decidir, una línea por cada una; el camino aparece al tocarla.
+  await p.context().setOffline(false); await pool.query(`insert into lodgings(id,city_id,scope,name,status,checkin_date,checkout_date,details) values('10000000-0000-4000-8000-000000000009','uno','family','Casa Duda','alternativa','2040-03-02','2040-03-05','{}')`); await p.reload(); await p.waitForSelector('#llegada summary:has-text("Casa Duda")');
+  assert.match(await text(p), /AL LLEGAR\s+Casa Prueba\s+45 min[^\n]*\s+Casa Duda\s+No corresponde/); await p.click('#llegada summary:has-text("Casa Prueba")'); assert.match(await text(p), /Tranvía 9/); await pool.query(`delete from lodgings where name='Casa Duda'`);
   assert.deepEqual(p.errs, []); await p.context().close(); await pool.query('update events set details=$2 where id=$1', [C, antes]); await pool.query(`delete from guides where id='dia-camino'`);
 });
