@@ -84,7 +84,7 @@ async function moreView(b, q) {
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
-  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null));
+  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null), await db.rpc('sincro_estado', {}).catch(() => null));
   if (b === 'escena') return stagePage(route().p[2]);
   offline = await store.offlineState();
   return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
@@ -412,6 +412,10 @@ const A = {
   },
   'stage-wait': () => stage.play(true), 'stage-now': () => stage.play(false),
   'backup-connect': () => F.backup(),
+  'sincro-now': async b => {
+    b.disabled = true; b.textContent = 'Comparando…';
+    try { const r = await call('/functions/v1/sincro', { method: 'POST', body: {}, slow: true }); toast(r.ocupado ? 'Ya se está comparando. Probá en un momento.' : r.error ? r.error : r.abiertas ? 'Listo. Hay diferencias para mirar.' : 'Listo. Coinciden.'); await refresh(); } finally { render(true); }
+  },
   'backup-now': async b => {
     b.disabled = true; b.textContent = 'Copiando…'; let r;
     try { for (let i = 0; i < 12; i++) { r = await backup({ accion: 'ahora' }); if (!r.sigue) break; b.textContent = `Faltan ${r.sigue}…`; } } finally { render(true); }
