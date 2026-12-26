@@ -134,9 +134,27 @@ test('descartar con motivo: no vuelve, salvo que el maestro cambie otra vez', as
   cambia('£500', '£550'); cambia('después Museo Naval', 'después Jardín Botánico'); await correr(); await assert.rejects(q(`select private.sincro_descartar(${(await dif())[0].id}, '')`), /motivo/); for (const d of await dif()) await q('select private.sincro_descartar($1,$2)', [d.id, 'No corresponde cargarlo']);
   assert.equal((await correr()).abiertas, 0); assert.equal((await correr()).nuevas, 0); cambia('£550', '£575'); assert.equal((await correr()).nuevas, 1); cambia('Jardín Botánico', 'Palacio Real'); assert.equal((await correr()).nuevas, 1);
 });
-test('avisos: solo a quien administra, por algo firme que persiste o si dejó de funcionar', async () => {
-  const n = async () => (await q(`select title, scope from reminders where title ~ 'maestro' order by created_at`)), hora = +new Date().toLocaleString('en', { timeZone: 'America/Argentina/Buenos_Aires', hour: 'numeric', hourCycle: 'h23' }), dia = hora >= 9 && hora <= 21 ? 1 : 0; const control = () => q('select private.sincro_control()');
-  await q(`delete from reminders where title ~ 'maestro'`); await control(); assert.equal((await n()).length, 0); cambia('después Museo Naval', 'después Jardín Botánico'); await correr(); await pasan(300); await control(); assert.equal((await n()).length, 0); // para revisar: sin aviso
-  cambia('£500', '£550'); await correr(); await control(); assert.equal((await n()).length, 0); await pasan(200); await control(); assert.equal((await n()).length, dia); await q(`update private.sincro_config set avisado_en = avisado_en - interval '21 hours'`); await pasan(21 * 60); await control(); assert.equal((await n()).length, dia); // no insiste con lo mismo
-  await q(`update private.sincro_config set avisado_en = null, ultimo_ok = now() - interval '25 hours'`); await control(); const l = await n(); assert.equal(l.length, dia * 2); assert.ok(l.every(x => x.scope === 'solo')); await q(`delete from reminders where title ~ 'maestro'`);
+test('la prosa no inventa contradicciones: fechas de compra, planes largos, precios de referencia y criterios', async () => {
+  const antes = await huella(); cambia('- Confirmar equipaje', `- Decisión del 26/12/2039 a las 18:45: Isla del Faro queda como está. Criterio de la app para Ciudad Uno: las actividades elegidas figuran en Itinerario, aunque no estén reservadas, registrado el 27/12/2039.
+- Ciudad Uno, base acordada: 02/03 llegada y casco viejo; 04/03 desayuno 09:15, Isla del Faro 13:00, puerto 17:40 y cena 21:30; 05/03 salida 18:20.
+- Isla del Faro: encuentro 12:45 en el muelle, cancelación hasta 03/03 13:00, cierra 19:00. Otro tour a la isla, descartado por precio, USD 99,50. Isla del Faro, €80 de referencia para cuatro, Amex.
+- Confirmar equipaje`);
+  await correr(); const l = await dif(); assert.deepEqual(l.filter(d => d.firme), []); assert.ok(l.length <= 2, JSON.stringify(l.map(d => [d.titulo, d.maestro, d.detalle]))); assert.equal(await huella(), antes);
+});
+test('la prosa que sí contradice: otra hora, otro día o cancelada, y dice el tramo justo', async () => {
+  for (const [frase, campo, re] of [['Isla del Faro pasa a las 15:20; el resto sigue igual.', 'hora de inicio', /15:20/], ['Isla del Faro: compra confirmada para el 03/03/2040.', 'fecha', /03\/03/], ['Isla del Faro: cancelada, no vamos.', 'estado', /cancelada/]]) {
+    doc = MAESTRO + '\n' + frase + '\n'; await correr(); const l = (await dif()).filter(d => d.firme); assert.equal(l.length, 1, frase + JSON.stringify(l)); assert.equal(l[0].row_id, FARO); assert.equal(l[0].titulo, 'Isla del Faro'); assert.equal(l[0].campo, campo); assert.match(l[0].maestro, re); assert.doesNotMatch(l[0].maestro, /sigue igual/); doc = MAESTRO; await correr(); assert.equal((await dif()).length, 0);
+  }
+});
+test('un plazo de cancelación que cambia no se pierde, aunque caiga antes del viaje', async () => {
+  cambia('hasta 20/02 23:59', 'hasta 12/02 23:59'); await correr(); const [d, ...z] = await dif(); assert.equal(z.length, 0); assert.equal(d.row_id, CASA); assert.match(d.detalle, /2040-02-12/); assert.equal(d.firme, false);
+});
+test('avisos: solo si hay algo que decidir o si dejó de funcionar, con el mismo número que la pantalla', async () => {
+  const n = async () => (await q(`select title, scope from reminders where title ~ '^(Para decidir|No se puede comparar)' order by created_at`)), hora = +new Date().toLocaleString('en', { timeZone: 'America/Argentina/Buenos_Aires', hour: 'numeric', hourCycle: 'h23' }), dia = hora >= 9 && hora <= 21 ? 1 : 0, control = () => q('select private.sincro_control()'), limpia = () => q(`delete from reminders where title ~ '^(Para decidir|No se puede comparar)'`), tuyas = async () => (await dif()).filter(d => d.para_vos).length;
+  await limpia(); await control(); cambia('después Museo Naval', 'después Jardín Botánico'); await as(ids.admin, `update events set place='Otra plaza' where id='${TOUR}'`, [], { keep: true }); await correr(); await pasan(72 * 60); await control(); assert.deepEqual([(await n()).length, await tuyas()], [0, 0]); // redacción y lo que falta anotar en el maestro: nunca
+  cambia('£500', '£550'); await correr(); await pasan(5 * 60); await control(); assert.deepEqual([(await n()).length, await tuyas()], [0, 0]); // hay tiempo para que se cargue
+  cambia('**18****:20 → 22:****00**', '18:35 → 22:00'); await q(`update events set starts='18:50', version=version+1 where id='${TREN}'`); await correr(); await pasan(200); await control(); assert.equal(await tuyas(), 1); let l = await n(); assert.equal(l.length, dia); if (dia) assert.match(l[0].title, /^Para decidir: Ciudad Uno → Ciudad Dos: hora de inicio$/);
+  await q(`update private.sincro_config set avisado_en = avisado_en - interval '21 hours'`); await q(`update private.sincro_diferencias set detectada = detectada - interval '21 hours'`); await control(); assert.equal((await n()).length, dia); // no insiste con lo mismo
+  await pasan(48 * 60); await q('update private.sincro_config set avisado_en = null'); await control(); assert.equal(await tuyas(), 2); l = await n(); assert.equal(l.length, dia * 2); if (dia) assert.equal(l[1].title, 'Para decidir: 2 datos del viaje');
+  await q(`update private.sincro_config set avisado_en = null, ultimo_ok = now() - interval '25 hours'`); await control(); l = await n(); assert.equal(l.length, dia * 3); assert.ok(l.every(x => x.scope === 'solo')); await limpia(); await q(`update events set place=null where id='${TOUR}'`);
 });

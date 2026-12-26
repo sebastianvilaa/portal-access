@@ -427,7 +427,7 @@ const A = {
   'backup-connect': () => F.backup(),
   'sincro-now': async b => {
     b.disabled = true; b.textContent = 'Comparando…';
-    try { const r = await call('/functions/v1/sincro', { method: 'POST', body: {}, slow: true }); toast(r.ocupado ? 'Ya se está comparando. Probá en un momento.' : r.error ? r.error : r.abiertas ? 'Listo. Hay diferencias para mirar.' : 'Listo. Coinciden.'); await refresh(); } finally { render(true); }
+    try { const r = await call('/functions/v1/sincro', { method: 'POST', body: {}, slow: true }); toast(r.ocupado ? 'Ya se está comparando. Probá en un momento.' : r.error ? r.error : 'Listo. Ya está comparado.'); await refresh(); } finally { render(true); }
   },
   'backup-now': async b => {
     b.disabled = true; b.textContent = 'Copiando…'; let r;
