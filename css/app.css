@@ -297,3 +297,11 @@ aside.fact p{margin-top:4px}
 /* La guía con letra ampliada */
 .estrecho .tl .mom{font-size:1.0625rem}.estrecho .tl>li>.sitio{grid-area:2/2}.estrecho .tl .extra>.sitio{grid-area:1/2}.estrecho .extra time{display:none}.angosto .dias-nav{flex-wrap:wrap}.angosto .puerta>.i:first-child{display:none}.angosto .fecha{font-size:min(2.125rem,12*var(--vw))}
 .sincro .dif{margin:10px 0}.sincro .dif summary{list-style:none;cursor:pointer}.sincro .dif summary::-webkit-details-marker{display:none}.sincro .dif b,.sincro .dif summary small{display:block}.sincro .dif p{margin:8px 0 0}.sincro .more>.dif{border:1px solid var(--line);border-left-width:5px}.sincro .more{margin:14px 0}.sincro>.btn{margin:6px 0 14px}.sincro .dif summary{padding:0}.sincro .dif p{margin-bottom:0}
+
+/* Dos reservas, una elección */
+.decide{display:grid;gap:10px;margin:0 var(--side) 18px}.decide a{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--hot);border-left-width:6px;border-radius:4px;text-decoration:none}.decide span{min-width:0;overflow-wrap:anywhere}
+.decide small{display:block;font:600 .9375rem/1.2 var(--mid);letter-spacing:.06em;color:var(--hot)}.decide strong{display:block;font:400 min(1.75rem,8*var(--vw))/1.15 var(--big);margin:4px 0 5px}.decide em,.lodge em,.tip em,.tl small em{font-style:normal;color:var(--lime)}.decide b{font-weight:600}
+.decide .ya{background:var(--hot);color:var(--ink)}.decide .ya small,.decide .ya em{color:inherit}
+.lodge.pick{border-color:var(--hot)}.lodge.pick span{max-width:none;flex:1}.lodge.pick small{display:block}
+.opt{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}.opt dl{padding:0 16px}.opt .btn{margin:16px;width:calc(100% - 32px)}.opt-top{position:relative;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-height:150px;padding:14px 16px;text-decoration:none;background:linear-gradient(#1110 20%,#111d)}.opt-top .pic{position:absolute;inset:0;width:100%;height:100%;z-index:0}.opt-top::after{content:"";position:absolute;inset:0;background:linear-gradient(#1112 10%,#111e)}.opt-top>span,.opt-top>.i{position:relative;z-index:1;min-width:0;overflow-wrap:anywhere}.opt-top strong{display:block;font:400 min(2rem,9*var(--vw))/1.1 var(--big)}
+.or{font:400 1.75rem/1 var(--big);color:var(--lime);text-align:center}
