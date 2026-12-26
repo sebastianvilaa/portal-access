@@ -1,4 +1,4 @@
-import { addDays, localTime } from './dates.js';
+import { addDays } from './dates.js';
 import { agenda } from './flow.js';
 
 /**
@@ -50,11 +50,6 @@ export function armar(data, { day, city }) {
   }
   const n = b => MOMENTOS.indexOf(b.momento);
   return { day, guias, rows, blocks: blocks.map((b, i) => ({ b, i })).sort((p, q) => n(p.b) - n(q.b) || p.i - q.i).map(x => x.b) };
-}
-/** Qué bloque corresponde a esta hora: el último que ya empezó o, antes del primero, el primero. */
-export function ahora(blocks, tz, at = new Date()) {
-  const n = MOMENTOS.indexOf(momentoDe(localTime(tz, at)));
-  return blocks.findLast(b => MOMENTOS.indexOf(b.momento) <= n) || blocks[0] || null;
 }
 /** Fotos de un registro de la guía, estén donde estén. */
 export function fotos(x) {

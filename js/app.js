@@ -357,7 +357,7 @@ async function slides() {
 // ---------- Acciones ----------
 const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
-  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, ahora: () => $('#ahora', main)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }), tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
+  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   photo: async b => { (await viewer()).open(b.t, b.id, +b.n, V.admin(), () => render(true)); },
   'add-photos': async b => { const l = await pick('image/*', true); if (!l.length) return; await (await viewer()).add(b.t, b.id, l); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
