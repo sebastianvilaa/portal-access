@@ -1,5 +1,5 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict';
-import * as D from '../js/dates.js'; import * as L from '../js/logic.js'; import { html } from '../js/ui.js'; import { importe, entender, monedaDe, rubro } from '../js/ticket.js'; import { filas } from '../js/lector.js';
+import * as D from '../js/dates.js'; import * as L from '../js/logic.js'; import { html } from '../js/ui.js'; import { importe, entender, monedaDe, rubro } from '../js/ticket.js'; import { filas } from '../js/lector.js'; import * as W from '../js/pase.js'; import { revisar } from '../supabase/functions/contenido/pase.js'; import { pkpass } from './support/pase.js';
 const cities = [{ id: 'a', tz: 'Europe/London', arrives: '2040-03-02', departs: '2040-03-05' }, { id: 'b', tz: 'Europe/Madrid', arrives: '2040-03-05', departs: '2040-03-08' }], set = { start: '2040-03-01' };
 test('hora local a instante, con horario de verano', () => {
   assert.equal(D.instant('2040-01-10', '12:00', 'Europe/London').toISOString(), '2040-01-10T12:00:00.000Z');
@@ -177,4 +177,15 @@ test('presentación por actos: plano vigente, vuelta del audio y textos con hora
   assert.deepEqual([0, 1.9, 2, 9].map(t => plano(a, t)), [0, 0, 1, 2]); assert.deepEqual([3, 6, 7, 9.5].map(t => enAudio(a, t)), [3, 6, 5, 5.5]); assert.equal(enAudio({}, 99), 99);
   assert.equal(texto('{{x}} {hora} {faltan:2040-01-31} {{no}}', { x: 'Hola' }, new Date(2040, 0, 1, 9, 5)), 'Hola 9:05 30 '); assert.equal(texto('{faltan:2020-01-01}', {}, new Date(2040, 0, 1)), '0');
   assert.deepEqual(medios({ piezas: { z: '<img data-m="media/solo/a.jpg">' }, actos: [{ audio: 'media/solo/b.mp3', planos: [{ html: '<img data-m="media/solo/a.jpg"><img data-m="media/family/c-1.png">' }] }] }), ['media/solo/a.jpg', 'media/family/c-1.png']);
+});
+test('pases de Wallet: el propio primero, sin los vencidos, y el nombre se reconoce sin tilde', () => {
+  const docs = [{ passenger: 'Agustín', title: 'Entrada 1', pases: [{ path: 'docs/1.pkpass', vence: '2040-03-03T22:30:00Z' }] }, { passenger: 'María Rosa', title: 'Entrada 2', pases: [{ path: 'docs/2.pkpass' }] }, { passenger: null, title: 'Cuatro entradas', pases: [{ path: 'docs/3.pkpass', para: 'Bea' }] }, { title: 'Sin pase', pases: null }], antes = Date.parse('2040-01-01'), despues = Date.parse('2040-04-01');
+  assert.deepEqual(W.vigentes(docs, antes).map(p => p.titulo), ['Agustín', 'María Rosa', 'Bea']); assert.deepEqual(W.vigentes(docs, despues).map(p => p.titulo), ['María Rosa', 'Bea']);
+  const r = W.repartir(W.vigentes(docs, antes), 'Agustin'); assert.deepEqual([r.mios.length, r.otros.length, r.mios[0].path], [1, 2, 'docs/1.pkpass']); assert.equal(W.repartir(W.vigentes(docs, antes), undefined).mios.length, 0);
+  assert.equal(W.billetera('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0)'), 'Apple Wallet'); assert.equal(W.billetera('Mozilla/5.0 (Linux; Android 16; Pixel 9)'), 'Google Wallet'); assert.equal(W.billetera('Mozilla/5.0 (Macintosh)'), null);
+});
+test('un pase se acepta solo si es el original firmado, completo y con código', async () => {
+  assert.deepEqual(await revisar(pkpass()), { emisor: 'Vendedor de prueba', vence: '2040-03-03T22:30:00.000Z' });
+  for (const [d, o, m] of [[{}, { sinFirma: true }, /firmado/], [{}, { tocar: true }, /modificado/], [{ barcodes: [] }, {}, /código/], [{ voided: true }, {}, /anuló/]]) await assert.rejects(revisar(pkpass(d, o)), m);
+  await assert.rejects(revisar(pkpass().subarray(0, 200)), /incompleto/);
 });

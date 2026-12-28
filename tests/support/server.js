@@ -3,6 +3,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 import { as, ids, pool } from './pg.js'; import { handle } from '../../supabase/functions/cuentas/manejar.js';
 export const ensayos = []; // avisos de prueba pedidos desde Laboratorio
 export const keys = new Map(); // claves que recibió el alta de cuentas
+const firmados = new Map(); // enlaces temporales de archivos
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), PORT = +(process.env.PORT || 4173);
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png', webmanifest: 'application/manifest+json', wasm: 'application/wasm' };
 export const blobs = new Map(); let ttl = 3600; export const setTtl = n => { ttl = n; };
@@ -17,6 +18,7 @@ export const server = http.createServer(async (q, r) => {
       const p = u.pathname.slice(4), j = () => JSON.parse(body.toString() || '{}');
       if (p === '/auth/v1/token') { const b = j(), n = b.email?.split('@')[0]; if (b.email ? !(ids[n] && b.password === 'clave-de-prueba') : !Object.values(ids).includes((b.refresh_token || '').slice(2))) return send(400, { error: 'invalid_grant' }); return send(200, session(b.email ? ids[n] : b.refresh_token.slice(2))); }
       if (p === '/auth/v1/logout') return send(204);
+      if (q.method === 'GET' && p.startsWith('/storage/v1/object/sign/')) { const n = firmados.get(u.searchParams.get('token')), b = n && blobs.get(n); if (!b) return send(400, {}); r.writeHead(200, { 'content-type': b.type }); return r.end(b.data); }
       const uid = who(q); if (uid === 'expired') return send(401, { message: 'JWT expired' });
       if (p === '/functions/v1/cuentas') { const x = await handle(new Request('http://x', { method: q.method, headers: { authorization: q.headers.authorization || '' }, body }), { url: `http://localhost:${PORT}/api`, service: 'service', anon: 'anon' }); return send(x.status, await x.json()); }
       if (p === '/functions/v1/resumen') { ensayos.push(j()); return send(200, { ok: true, telefonos: 1 }); }
@@ -25,6 +27,7 @@ export const server = http.createServer(async (q, r) => {
         if (q.method === 'POST') { if (!b.email_confirm) return send(500, {}); const x = await pool.query('insert into auth.users(email) values($1) on conflict do nothing returning id,email', [b.email]); if (!x.rowCount) return send(422, { error_code: 'email_exists' }); keys.set(x.rows[0].id, b.password); return send(200, x.rows[0]); }
         if (q.method === 'PUT') { keys.set(k, b.password); return send(200, {}); } await pool.query('delete from auth.users where id=$1', [k]); return send(200, {});
       }
+      if (p.startsWith('/storage/v1/object/sign/')) { const name = decodeURIComponent(p.replace('/storage/v1/object/sign/trip/', '')), x = await as(uid, 'select 1 from storage.objects where name=$1', [name]); if (!x.rowCount) return send(400, { error: 'not_found' }); const t = crypto.randomUUID(); firmados.set(t, name); return send(200, { signedURL: `/object/sign/trip/${name}?token=${t}` }); }
       if (p.startsWith('/storage/v1/object/')) {
         const name = decodeURIComponent(p.replace(/^\/storage\/v1\/object\/(authenticated\/)?trip\//, ''));
         if (q.method === 'GET') { const x = await as(uid, 'select 1 from storage.objects where name=$1', [name]); if (!x.rowCount || !blobs.has(name)) return send(400, { error: 'not_found', message: 'Object not found' }); const b = blobs.get(name); r.writeHead(200, { 'content-type': b.type }); return r.end(b.data); }

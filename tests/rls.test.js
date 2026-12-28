@@ -520,3 +520,17 @@ test('valija: lo personal es solo de su dueño, lo de la familia es de todos y l
     const b = (await c.query('select respaldo_datos() v')).rows[0].v.tablas['public.valija']; assert.ok(b.length && b.every(x => x.user_id === null), 'el respaldo no lleva lo personal');
   } finally { await c.query('rollback'); c.release(); }
 });
+test('un pase de Wallet cuelga de su documento, con los mismos permisos, y se quita si la entrada se reemplaza', async () => {
+  const s = await secret(), D1 = '30000000-0000-4000-8000-000000000001', D3 = '30000000-0000-4000-8000-000000000003', q = async (t, a = []) => (await pool.query(t, a)).rows[0]?.v, url = 'https://uc1.dl.dropboxusercontent.com/x';
+  const cargar = async (id, title, n, para = null) => { const j = await q('select private.pase($1,$2,$3,$4) v', [id, title, url, para]), c = await q('select file_claim($1,$2) v', [s, j]); assert.equal(c.data.pase, id); const sha = String(n).repeat(64), path = `docs/p${n}.pkpass`; if ((await q('select file_done($1,$2,$3) v', [s, j, sha]))?.seguir) { await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1) on conflict do nothing`, [path]); await q('select file_done($1,$2,$3,$4) v', [s, j, sha, { path, mime: 'application/vnd.apple.pkpass', size: 9, vence: '2040-03-03T22:30:00.000Z', emisor: 'Prueba' }]); } return q('select state v from private.file_jobs where id=$1', [j]); };
+  const ve = async (u, n) => count(u, 'storage.objects', `name='docs/p${n}.pkpass'`), pases = id => q('select pases v from documents where id=$1', [id]), antes = (await pool.query('select path,sha256 from documents where id=$1', [D1])).rows[0];
+  try {
+    await assert.rejects(q('select private.pase($1,$2,$3) v', [D1, 'Otro título', url]), /título/);
+    assert.equal(await cargar(D1, 'Pasaje sin importe', 4), 'listo'); assert.equal(await cargar(D1, 'Pasaje sin importe', 4), 'repetido'); assert.equal(await cargar(D3, 'Pasaje solo', 5), 'listo');
+    assert.deepEqual([await ve(ids.family, 4), await ve(ids.budget, 4), await ve(ids.admin, 4), await ve(ids.outsider, 4)], [1, 1, 1, 0]); assert.deepEqual([await ve(ids.family, 5), await ve(ids.budget, 5), await ve(ids.admin, 5)], [0, 0, 1]);
+    assert.equal(await cargar(D1, 'Pasaje sin importe', 6, 'Bea'), 'listo'); assert.equal((await pases(D1)).length, 2); assert.equal(await cargar(D1, 'Pasaje sin importe', 7, 'Bea'), 'listo'); assert.deepEqual((await pases(D1)).map(p => p.path), ['docs/p4.pkpass', 'docs/p7.pkpass']); assert.equal(await ve(ids.family, 6), 0);
+    assert.equal(await q('select path v from documents where id=$1', [D1]), antes.path);
+    await pool.query(`update documents set path='docs/z9.pdf' where id=$1`, [D1]); assert.equal(await pases(D1), null); assert.equal(await ve(ids.family, 4), 0);
+    for (const u of [ids.family, ids.budget, ids.admin, null]) await denied(as(u, `select private.pase('${D1}','x','x')`)); assert.equal((await as(ids.family, `update documents set pases='[]'`)).rowCount, 0);
+  } finally { await pool.query('update documents set path=$2, sha256=$3, pases=null where id=$1', [D1, antes.path, antes.sha256]); await pool.query('update documents set pases=null where id=$1', [D3]); await pool.query(`delete from storage.objects where name ~ '^docs/p[0-9].pkpass$'`); await pool.query(`delete from private.papelera where documento=$1`, [D1]); }
+});

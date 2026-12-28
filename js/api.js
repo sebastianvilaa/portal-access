@@ -55,5 +55,7 @@ export const files = {
     try { await call(`/storage/v1/object/${BUCKET}/${enc(path)}`, { method: 'POST', body: blob, headers: { 'Content-Type': blob.type, 'x-upsert': 'false' } }); }
     catch (e) { if (e.status !== 409 && !/exists|duplicate/i.test(e.message + e.code)) throw e; } // reintento de una carga ya completada
   },
+  /** Enlace directo que vence solo. Lo necesita la billetera del teléfono, que abre el pase sin la sesión de la app. */
+  sign: async (path, seconds) => BASE + '/storage/v1' + (await call(`/storage/v1/object/sign/${BUCKET}/${enc(path)}`, { method: 'POST', body: { expiresIn: seconds } })).signedURL,
   remove: path => call(`/storage/v1/object/${BUCKET}/${enc(path)}`, { method: 'DELETE' }),
 };
