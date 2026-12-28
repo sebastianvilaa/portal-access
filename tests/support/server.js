@@ -1,6 +1,7 @@
 // Sirve la app y emula lo que usa de Supabase sobre el Postgres de prueba, con RLS real.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { as, ids, pool } from './pg.js'; import { handle } from '../../supabase/functions/cuentas/manejar.js';
+export const ensayos = []; // avisos de prueba pedidos desde Laboratorio
 export const keys = new Map(); // claves que recibió el alta de cuentas
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), PORT = +(process.env.PORT || 4173);
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png', webmanifest: 'application/manifest+json', wasm: 'application/wasm' };
@@ -18,6 +19,7 @@ export const server = http.createServer(async (q, r) => {
       if (p === '/auth/v1/logout') return send(204);
       const uid = who(q); if (uid === 'expired') return send(401, { message: 'JWT expired' });
       if (p === '/functions/v1/cuentas') { const x = await handle(new Request('http://x', { method: q.method, headers: { authorization: q.headers.authorization || '' }, body }), { url: `http://localhost:${PORT}/api`, service: 'service', anon: 'anon' }); return send(x.status, await x.json()); }
+      if (p === '/functions/v1/resumen') { ensayos.push(j()); return send(200, { ok: true, telefonos: 1 }); }
       if (p.startsWith('/auth/v1/admin/users')) {
         if (q.headers.authorization !== 'Bearer service') return send(403, {}); const k = p.split('/')[5], b = j();
         if (q.method === 'POST') { if (!b.email_confirm) return send(500, {}); const x = await pool.query('insert into auth.users(email) values($1) on conflict do nothing returning id,email', [b.email]); if (!x.rowCount) return send(422, { error_code: 'email_exists' }); keys.set(x.rows[0].id, b.password); return send(200, x.rows[0]); }

@@ -5,6 +5,8 @@ import { S, me, settings, change, kv } from './store.js';
 import { html, $, uuid, icon, toast, sheet, closeSheet, ask, form, shrink, prefs, installed, takenOn } from './ui.js';
 import * as V from './views.js';
 import * as guia from './guia.js';
+import * as noche from './noche.js';
+import { pronosticoUrl } from './resumen.js';
 import * as gasto from './gasto.js';
 import * as portada from './portada.js';
 import * as fit from './fit.js';
@@ -32,6 +34,7 @@ async function render(keep = false, back = false) {
   else if (a === 'ciudad') v = V.cityPage(b);
   else if (a === 'dia') v = guia.dayPage(b, d);
   else if (a === 'idea') v = guia.ideaPage(b);
+  else if (a === 'resumen') v = await noche.page(b, q, forecast);
   else if (a === 'comer') v = guia.comerPage(b, q.get('dia'));
   else if (a === 'evento') v = V.eventPage(b);
   else if (a === 'alojamiento') v = V.lodgingPage(b, q.get('ver'));
@@ -59,7 +62,7 @@ async function render(keep = false, back = false) {
   };
   if (!keep && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(draw); t.ready.catch(() => {}); t.finished.catch(() => {}); try { await t.updateCallbackDone; } catch { draw(); } } else draw();
   document.body.classList.toggle('legacy', !!S.legacy);
-  const tab = { ciudad: 'viaje', dia: 'viaje', idea: 'viaje', comer: 'viaje', evento: 'viaje', alojamiento: 'viaje', elegir: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
+  const tab = { ciudad: 'viaje', dia: 'viaje', resumen: 'inicio', idea: 'viaje', comer: 'viaje', evento: 'viaje', alojamiento: 'viaje', elegir: 'viaje', lugar: 'explorar', doc: 'docs', pendientes: 'inicio', grupo: 'explorar' }[a] || a;
   document.querySelectorAll('#tabs a').forEach(x => x.toggleAttribute('aria-current', x.hash === '#/' + tab));
   hydrate(); if (a === 'inicio' || !a) group(); if (!keep) main.focus({ preventScroll: true });
 }
@@ -91,7 +94,7 @@ async function moreView(b, q) {
   if (!b || b === 'offline') { const late = store.learnSizes().catch(() => false); let on = true; await Promise.race([late, new Promise(r => setTimeout(r, 800))]).then(() => { on = false; }); late.then(v => { if (v && !on && route().p.join() === (b ? 'mas,offline' : 'mas')) paint(); }); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
-  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null), await db.rpc('sincro_estado', {}).catch(() => null));
+  if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null), await db.rpc('sincro_estado', {}).catch(() => null), noche.acceso());
   if (b === 'escena') return stagePage(route().p[2]);
   offline = await store.offlineState();
   return V.more(offline.have < offline.total ? `Faltan ${V.left(offline)}` : `Todo descargado · ${V.size(offline.bytes, offline.approx)}`, rates ||= (await kv.get('fx'))?.v);
@@ -171,6 +174,8 @@ function fx() {
   $('#conv').textContent = v == null ? '—' : new Intl.NumberFormat('es-AR', { style: 'currency', currency: $('#to').value, currencyDisplay: 'code' }).format(v);
   $('#rate-info').innerHTML = String(rates ? html`Tipo del ${rates.date}. Fuente: <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a>.` : html`No hay un tipo de cambio guardado. Conectate para traerlo.`);
 }
+/** Pronóstico de un día y una ciudad, para el resumen. Se guarda dos horas; sin señal vale el último, y con señal mala no se espera más de cuatro segundos. */
+const forecast = l => Promise.race([outside(`noche:${l.id}:${l.day}`, pronosticoUrl(l), 2, j => { if (!j.hourly) throw 0; return j; }), new Promise(r => setTimeout(r, 4000, null))]);
 async function weather(el) {
   const c = V.city(el.dataset.wx), p = V.now(); if (!c || c.lat == null || p.name !== 'durante' || V.forced()) return;
   const w = await outside('wx:' + c.id, `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lng}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=${encodeURIComponent(c.tz)}`, 1, j => j);
@@ -317,6 +322,7 @@ const F = {
     const said = t => toast(off() ? 'Guardado en el teléfono. Se avisa al recuperar la conexión.' : t); i.focus(); i.oninput = () => { $('.err', d).textContent = ''; };
     $('form', d).onsubmit = async ev => {
       ev.preventDefault(); const valor = L.clean(i.value); if (!/^[A-Z0-9][A-Z0-9 -]{0,5}$/.test(valor)) { $('.err', d).textContent = `Escribí ${c.what} como figura en la pantalla, por ejemplo ${c.eg}.`; return i.focus(); }
+      if (V.forced()) { closeSheet(); return toast(`Ensayo: se cargaría ${valor}${solo ? '' : ' y les avisaría a los demás'}. No se guardó ni se avisó nada.`); }
       closeSheet(); if (x?.valor === valor && x.visto) return toast(`Ya figuraba ${valor}.`);
       await quick({ op: 'insert', table: 'vistos', row: { id: uuid(), event_id: e.id, campo, valor, scope: e.scope, user_id: me().user_id, seen_at: new Date().toISOString() } }); said(solo ? 'Guardado.' : 'Listo. Les avisamos a los demás.');
     };
@@ -469,6 +475,8 @@ const A = {
     try { for (let i = 0; i < 12; i++) { r = await backup({ accion: 'ahora' }); if (!r.sigue) break; b.textContent = `Faltan ${r.sigue}…`; } } finally { render(true); }
     toast(r.ok ? 'Respaldo completo.' : 'Ya se está copiando. Fijate en unos minutos.');
   },
+  'noche-prueba': async b => { const r = await call('/functions/v1/resumen', { method: 'POST', body: { dia: b.dia, clima: b.clima, vista: b.vista } }); if (r.error) throw new Error(r.error); toast('Aviso enviado. Tiene que llegar en unos segundos.'); },
+  ensayar: b => { sessionStorage.setItem('dia', b.dia); sessionStorage.removeItem('tab'); location.hash = '#/inicio'; }, 'ensayo-fin': () => { sessionStorage.removeItem('dia'); render(true); toast('Volviste a la fecha real.'); },
   'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
   download: async () => { prefs.set({ mantener: true }); const say = t => { const e = $('#dl'); if (e) e.textContent = t; }, go = $('[data-act=download]', main); $('progress', main)?.classList.add('busy'); if (go) go.disabled = true; say('Descargando…'); try { await store.learnSizes().catch(() => {}); const st = await store.offlineState(), r = await store.downloadAll((n, t, bytes) => { const p = $('#dl') && $('progress', main); if (p) { p.max = st.bytes || t; p.value = st.bytes ? bytes : n; } say(`Descargando: ${V.size(bytes)} de ${V.size(st.bytes, st.approx)}.`); }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
@@ -500,6 +508,7 @@ document.addEventListener('change', async e => {
   if (t.dataset.pref) prefs.set({ [t.dataset.pref]: t.value });
   if (t.dataset.flag) { const m = V.person(t.dataset.id); try { await db.update('members', { user_id: m.user_id }, { flags: { ...m.flags, [t.dataset.flag]: t.checked } }); await store.sync(); toast('Función actualizada.'); } catch { t.checked = !t.checked; toast('No se pudo cambiar. Revisá la conexión.'); } }
   if ('keep' in t.dataset) { prefs.set({ mantener: t.checked }); if (t.checked) keepDownloaded().then(() => location.hash === '#/mas/offline' && render(true)); }
+  if ('ensayo' in t.dataset) location.replace(`#/resumen/${t.value}?ensayo=${t.dataset.clima}${t.dataset.vista ? '&vista=familia' : ''}`);
   if ('day' in t.dataset) { t.value ? sessionStorage.setItem('dia', t.value) : sessionStorage.removeItem('dia'); toast(t.value ? 'Simulando ese día. Mirá Inicio.' : 'Volviste a la fecha real.'); }
 });
 $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });

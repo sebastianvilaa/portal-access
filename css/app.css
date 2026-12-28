@@ -326,3 +326,10 @@ aside.fact p{margin-top:4px}
 @media(hover:hover) and (pointer:fine){.gasto .shoot .gal{grid-column:1/-1}}
 .angosto .rubros{grid-template-columns:repeat(2,minmax(0,1fr))}.estrecho .rubros,.angosto .monto{grid-template-columns:minmax(0,1fr)}.angosto .monto select{width:100%}
 .anotar{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:none;color:inherit;font-size:1rem}.anotar .i{width:20px;height:20px;color:var(--lime)}
+
+/* Resumen del día siguiente */
+.salir{display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:4px;background:var(--lime);color:var(--ink)}.salir strong{flex:none;font:400 2.375rem/1 var(--big)}.salir span{min-width:0;display:grid;gap:2px}.salir b{line-height:1.25}.salir small{line-height:1.35}
+.tiempo{display:flex;align-items:center;gap:14px;padding:6px 0}.tiempo .i{flex:none;width:38px;height:38px;color:var(--lime)}.tiempo span{min-width:0;display:grid}.tiempo small{font-size:1rem}
+.ensayo{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:0 14px 14px;border:1px dashed var(--lime);border-radius:4px}.ensayo .pills{margin:0;padding:0;flex-wrap:wrap}
+.globo{padding:14px 16px;border-radius:16px;background:#f1efe71c;display:grid;gap:4px;overflow-wrap:anywhere}.globo small{color:var(--dim)}.globo b{font-size:1.0625rem}
+.modo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 14px;padding:8px var(--side);padding-top:max(8px,env(safe-area-inset-top));background:var(--lime);color:var(--ink);font-weight:600}.modo .link{color:var(--ink);min-height:44px}
