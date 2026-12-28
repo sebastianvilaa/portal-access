@@ -483,7 +483,7 @@ const A = {
     await db.update('change_log', { row_id: l.row_id }, { reconciled_at: new Date().toISOString() }); // incluye los cambios previos de la misma fila
     await store.sync(); render(true);
   },
-  'stage-wait': () => stage.play(true), 'stage-now': () => stage.play(false),
+  'stage-wait': () => stage.play(true), 'stage-now': () => stage.play(false), 'stage-sound': () => stage.sound(),
   'backup-connect': () => F.backup(),
   'sincro-now': async b => {
     b.disabled = true; b.textContent = 'Comparando…';

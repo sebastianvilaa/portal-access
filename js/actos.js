@@ -1,6 +1,7 @@
 // Presentación por actos: cada acto tiene un audio ya mezclado y planos que entran en un segundo exacto de ese audio.
 // Todo el contenido (textos, estilos, dibujos, fotos y sonido) llega de la base; acá solo está el reproductor.
-// data: { css, piezas: { nombre: html }, actos: [{ audio, seg, espera, bucle: [desde, hasta], planos: [{ en, clase, html, sale }] } | { video }] }
+// Con data.vertical, en un teléfono parado el lienzo ocupa toda la pantalla y el guion trae su propio diseño vertical (@container).
+// data: { css, vertical, piezas: { nombre: html }, actos: [{ audio, seg, espera, bucle: [desde, hasta], planos: [{ en, clase, html, sale }] } | { video }] }
 const DAY = 864e5, two = n => String(n).padStart(2, '0');
 /** Reemplaza {{pieza}}, {hora} y {faltan:AAAA-MM-DD}. */
 export function texto(t, piezas = {}, d = new Date()) {
@@ -16,7 +17,7 @@ const cifra = n => Math.round(n).toString().replace(/\B(?=(\d{3})+$)/g, '.');
 export function lienzo(box, data) {
   const host = document.createElement('div'); host.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center'; box.append(host);
   const root = host.attachShadow({ mode: 'open' }), sheet = new CSSStyleSheet();
-  sheet.replaceSync(':host{color:#f1efe7}.lienzo{position:relative;width:min(100vw,177.78vh);aspect-ratio:16/9;overflow:hidden;container-type:size;background:#050505}.plano{position:absolute;inset:0;overflow:hidden}' + (data.css || '')); root.adoptedStyleSheets = [sheet];
+  sheet.replaceSync(':host{color:#f1efe7}.lienzo{position:relative;width:min(100vw,177.78vh);aspect-ratio:16/9;overflow:hidden;container-type:size;background:#050505}.plano{position:absolute;inset:0;overflow:hidden}' + (data.vertical ? '@media(orientation:portrait){.lienzo{width:100%;height:100%;aspect-ratio:auto}}' : '') + (data.css || '')); root.adoptedStyleSheets = [sheet];
   const el = document.createElement('div'); el.className = 'lienzo'; root.append(el); return { root, el };
 }
 /** Dibuja un plano y lo deja en el instante `at` (en segundos desde que entra). */
