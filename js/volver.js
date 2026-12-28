@@ -10,8 +10,8 @@ const root = h => parts(h).length === 1 && ROOTS.includes(kind(h));
 const beside = (a, b) => kind(a) === kind(b) && SHEETS.includes(kind(a));
 /** Camino lógico para quien entra directo por un enlace o un aviso. */
 export function above(h, S) {
-  const [a, b] = parts(h), city = id => id ? ['#/viaje', '#/ciudad/' + id] : ['#/viaje'], row = t => S[t]?.find(r => r.id === decodeURIComponent(b || ''));
-  const l = root(h) ? [] : a === 'mas' ? b === 'escena' ? ['#/mas', '#/mas/admin'] : ['#/mas'] : a === 'ciudad' ? ['#/viaje'] : ['dia', 'comer', 'elegir'].includes(a) ? city(b)
+  const [a, b, c] = parts(h), city = id => id ? ['#/viaje', '#/ciudad/' + id] : ['#/viaje'], row = t => S[t]?.find(r => r.id === decodeURIComponent(b || ''));
+  const l = root(h) ? [] : a === 'mas' ? b === 'escena' ? ['#/mas', '#/mas/admin'] : b === 'ayuda' && c ? ['#/mas', '#/mas/ayuda'] : ['#/mas'] : a === 'ciudad' ? ['#/viaje'] : ['dia', 'comer', 'elegir'].includes(a) ? city(b)
     : a === 'evento' ? city(row('events')?.city_id) : a === 'alojamiento' ? city(row('lodgings')?.city_id) : a === 'idea' ? city(row('guides')?.body?.ciudad) : a === 'resumen' ? ['#/inicio'] : a === 'doc' ? ['#/docs'] : ['lugar', 'grupo'].includes(a) ? ['#/explorar'] : ['#/inicio'];
   return l.map(x => ({ h: x }));
 }
