@@ -128,8 +128,16 @@ test('volver: cada pantalla sabe desde qué sección se entró', async () => {
   assert.deepEqual(walk('#/inicio', '#/evento/e1', '#/doc/a'), ['#/inicio', '#/evento/e1']); assert.deepEqual(walk('#/inicio', '#/pendientes', '#/pendientes?tipo=pago', '#/mas/presupuesto'), ['#/inicio', '#/pendientes?tipo=pago']);
   assert.deepEqual(walk('#/mas', '#/mas/frases', '#/docs', '#/doc/a'), ['#/docs']);
   const direct = h => N.above(h, S).map(x => x.h);
-  assert.deepEqual(direct('#/evento/e1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/idea/g1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/evento/borrado'), ['#/viaje']); assert.deepEqual(direct('#/doc/a'), ['#/docs']); assert.deepEqual(direct('#/mas/escena/x'), ['#/mas', '#/mas/admin']); assert.deepEqual(direct('#/mas'), []); assert.deepEqual(direct('#/pendientes'), ['#/inicio']);
+  assert.deepEqual(direct('#/evento/e1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/idea/g1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/evento/borrado'), ['#/viaje']); assert.deepEqual(direct('#/doc/a'), ['#/docs']); assert.deepEqual(direct('#/mas/escena/x'), ['#/mas', '#/mas/admin']); assert.deepEqual(direct('#/mas'), []); assert.deepEqual(direct('#/mas/ayuda'), ['#/mas']); assert.deepEqual(direct('#/mas/ayuda/vuelo?ref=e1'), ['#/mas', '#/mas/ayuda']); assert.deepEqual(direct('#/pendientes'), ['#/inicio']);
   assert.deepEqual(N.step({ h: '#/evento/e1', i: 2, up: [{ h: '#/viaje', i: 0 }, { h: '#/ciudad/uno', i: 1 }] }, '#/viaje'), { how: 'go', by: -2 });
+});
+test('algo salió mal: números, empresa, vuelo del que se habla y conexiones', async () => {
+  const I = await import('../js/imprevistos.js'), n = t => I.urgencias(t).map(x => x.tel + ':' + x.nombre);
+  assert.deepEqual(n('999 o 112'), ['999:', '112:']); assert.deepEqual(n('112, y 113 policía'), ['112:', '113:policía']); assert.deepEqual(n('112 general, 1414 rescate aéreo Rega'), ['112:general', '1414:rescate aéreo Rega']); assert.deepEqual(n(null), []); assert.equal(I.marcar('+44 (20) 1-2'), 'tel:+442012');
+  const g = ['SNCF', 'SNCF Fluo', 'Ibérica'].map(empresa => ({ body: { empresa } })), de = p => I.empresa({ provider: p }, g)?.body.empresa; assert.deepEqual(['SNCF Fluo', 'SNCF', 'Iberica, operado por Otra', 'Nadie', null].map(de), ['SNCF Fluo', 'SNCF', 'Ibérica', undefined, undefined]);
+  const v = (id, day, starts, ends, x = {}) => ({ id, kind: 'vuelo', day, starts, ends, tz: 'UTC', status: 'confirmado', details: {}, ...x }), a = v('a', '2040-03-01', '08:00', '12:00'), b = v('b', '2040-03-01', '15:00', '17:00', { details: { pasaje_de: 'a' } }), c = v('c', '2040-03-20', '10:00', '12:00', { details: { pasaje_de: 'a' } }), d = v('d', '2040-03-10', '10:00', '12:00'), l = [c, d, b, a], q = (t, at) => I.cual(l, 'vuelo', new Date(t), at)?.id;
+  assert.deepEqual([q('2040-01-01T00:00Z'), q('2040-03-01T09:00Z'), q('2040-03-02T09:00Z'), q('2040-03-02T09:00Z', true), q('2040-03-09T09:00Z', true), q('2040-04-09T09:00Z')], ['a', 'a', 'd', 'b', 'd', 'c']); assert.equal(I.cual([], 'vuelo', new Date()), null);
+  assert.deepEqual([a, b, c, d].map(e => I.mismo(e, l)).map(m => [m.otros, m.conexion]), [[true, false], [true, true], [true, false], [false, false]]);
 });
 test('venta: lo confirmado, lo estimado y lo que no se sabe, sin apurar lo que no se puede comprar', () => {
   const s = (v, d = '2040-01-10') => { const x = L.sale(v, d); return x && [x.espera, x.texto, x.cuando]; }, c = (desde, hasta, x = {}) => ({ estado: 'cerrada', desde, hasta, ...x });

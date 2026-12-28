@@ -71,3 +71,11 @@ insert into guides(id,scope,kind,position,title,body) values
  ('destacado-uno-puente','family','destacado',1,'Puente Viejo','{"ciudad":"uno","resumen":"El puente que dio origen a la ciudad.","especial":"Lo levantaron los pescadores para cruzar sin barca.","ver":["El arco del medio"],"lugar":"Puente Viejo","lat":51.5,"lng":-0.1,"fotos":[{"path":"media/family/dia-1.jpg","title":"El puente","credit":"Quinta persona · CC0"}]}'),
  ('destacado-uno-paseo','family','destacado',3,'Casco antiguo','{"ciudad":"uno","evento":"20000000-0000-4000-8000-000000000002","resumen":"Las calles más viejas."}'),
  ('destacado-tres','solo','destacado',1,'Lago Reservado','{"ciudad":"tres","resumen":"Un lago para una persona.","especial":"Se llega a pie."}');
+
+-- Algo salió mal: contactos por país y por empresa, y lo mismo del tramo individual.
+update guides set body = body || '{"cc":"AA","Emergencias":"999 o 112"}' where id = 'p1';
+insert into guides(id,scope,kind,position,title,body,source,checked_on) values
+ ('p3','solo','pais',3,'País C','{"cc":"CC","Emergencias":"112 general, 117 policía, 144 ambulancia"}',null,null),
+ ('contacto-aa','family','contacto',1,'País A','{"cc":"AA","consulado":{"nombre":"Consulado de Prueba","tel":"+44 20 0000 0001","guardia":"+44 7000 000002","direccion":"Calle Consular 1"},"policia":[{"nombre":"Policía, si no es urgente","tel":"101"}],"medico":[{"nombre":"Consejo médico","tel":"111"}]}','https://example.test/consulado','2040-01-02'),
+ ('contacto-cc','solo','contacto',2,'País C','{"cc":"CC","consulado":{"nombre":"Consulado Reservado","tel":"+41 00 000 00 03"}}',null,null),
+ ('contacto-aerolinea','family','contacto',10,'Aerolínea','{"empresa":"Aerolínea","tel":[{"nombre":"Atención","tel":"+34 900 000 004","nota":"Las 24 horas"}],"perdido":"Cobra un cargo por pasarte al próximo vuelo.","valija":"Se sigue con el número de reclamo."}','https://example.test/aerolinea','2040-01-02');

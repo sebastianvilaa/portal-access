@@ -12,6 +12,7 @@ import * as portada from './portada.js';
 import * as fit from './fit.js';
 import { holdView } from './sitio.js';
 import * as volver from './volver.js';
+import * as auxilio from './imprevistos.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { choices } from './flow.js';
@@ -86,7 +87,7 @@ function tick(e) {
 }
 setInterval(() => tick(), 3e4);
 async function moreView(b, q) {
-  if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return V.help();
+  if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return auxilio.page(route().p[2], q);
   if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
   if (b === 'misiones') return V.missions(); if (b === 'pintas') return V.pints(); if (b === 'bitacora') return V.journal();
   if (b === 'presupuesto') { rates ||= (await kv.get('fx'))?.v; const had = rates, late = loadRates(); await Promise.race([late, new Promise(r => setTimeout(r, had ? 400 : 1500))]); const shown = rates; late.then(r => { if (r?.date !== shown?.date && route().p[1] === 'presupuesto') paint(); }); return V.budget(q, rates); }
