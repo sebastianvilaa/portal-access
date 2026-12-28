@@ -6,7 +6,7 @@ import { S, me, settings } from './store.js';
 import { pick } from './portada.js';
 import { banner } from './grupo.js';
 import { indicaciones, deEstadia } from './indicaciones.js';
-import { alternativas, mesa, puerta } from './guia.js';
+import { alternativas, destacados, mesa, puerta } from './guia.js';
 import { comida, fechas } from './plan.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
@@ -203,7 +203,7 @@ function story(c) {
   const e = c.editorial || {}, sec = [['why', 'POR QUÉ ESTÁ EN EL VIAJE'], ['contrast', 'QUÉ CAMBIA'], ['history', 'HISTORIA'], ['culture', 'CULTURA'], ...(comida(S, c.id).length ? [] : [['food', 'PARA COMER Y TOMAR']]), ['photo', 'PARA LA FOTO']];
   const g = S.guides.find(x => x.kind === 'pais' && (x.body.cc || '') === c.country_code);
   return html`${e.lead ? html`<p class="lead">${e.lead}</p>` : ''}${sec.map(([k, t]) => e[k] ? html`<section><h2 class="h">${t}</h2><p>${e[k]}</p></section>` : '')}
-    ${e.highlights?.length ? html`<section><h2 class="h">DESTACADOS</h2>${e.highlights.map(h => html`<a class="line" href="${gmap(h + ', ' + c.name)}" target="_blank" rel="noopener">${icon('pin', 'lime')}<span><b>${h}</b></span>${icon('next')}</a>`)}</section>` : ''}
+    ${destacados(c)}
     <div class="row">${g ? html`<a class="btn ghost" href="#/mas/paises">Datos prácticos</a>` : ''}<a class="btn ghost" href="#/explorar?ciudad=${c.id}">Lugares guardados</a></div>${photos(c).some(p => p.credit) ? html`<p class="credit">${photos(c).length > 1 ? 'Fotos' : 'Foto'}: ${photos(c).filter(p => p.credit).map(p => p.title ? `${p.title}, ${p.credit}` : p.credit).join('; ')}</p>` : ''}`;
 }
 const where = e => e.place ? html`<small>${icon('pin')} ${e.place}</small>` : e.description ? html`<small>${e.description.slice(0, 90)}</small>` : '';

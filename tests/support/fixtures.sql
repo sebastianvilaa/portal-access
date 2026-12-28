@@ -10,7 +10,7 @@ insert into members(user_id,display_name,initials,role,active,access_from) value
  ('00000000-0000-4000-8000-000000000004','Lara','LA','family',true,'2999-01-01');
 update settings set data = '{"brand":["DEMO","2040."],"tagline":"THE TEST EDITION","start":"2040-03-01","home_tz":"America/Argentina/Buenos_Aires","flags":{"explorar":true,"mapa":true,"juegos":true,"bitacora":true,"herramientas":true,"presupuesto":true}}';
 insert into cities(id,scope,position,name,short,country,country_code,tz,lat,lng,arrives,departs,editorial) values
- ('uno','family',1,'Ciudad Uno','UNO','País A','AA','Europe/London',10,10,'2040-03-02','2040-03-05','{"why":"Texto de prueba.","history":"Historia de prueba.","food":"Comida de prueba.","highlights":["Plaza","Museo"]}'),
+ ('uno','family',1,'Ciudad Uno','UNO','País A','AA','Europe/London',10,10,'2040-03-02','2040-03-05','{"why":"Texto de prueba.","history":"Historia de prueba.","food":"Comida de prueba."}'),
  ('dos','family',2,'Ciudad Dos','DOS','País B','BB','Europe/Madrid',11,11,'2040-03-05','2040-03-08','{}'),
  ('tres','solo',3,'Ciudad Tres','TRE','País C','CC','Europe/Zurich',12,12,'2040-03-08','2040-03-10','{}');
 insert into lodgings(id,city_id,scope,name,address,maps_query,checkin_date,checkin_time,checkout_date,checkout_time,sync_state) values
@@ -65,3 +65,9 @@ insert into guides(id,scope,kind,position,title,body) values
  ('comer-uno-pasta','family','comer',1,'Trattoria Prueba','{"ciudad":"uno","momento":"comer","antojo":"Pastas","resumen":"Pasta fresca hecha en el día.","pedir":["Los ravioles de la casa"],"cerca":"A cinco minutos de Casa.","lugar":"Calle Uno 1","precio":"€10 a €20 por persona","puntaje":4.7,"resenas":13872,"verificado":"2040-01-02","reserva":"Conviene reservar.","dias":["2040-03-03"],"enlace":"https://example.test/pasta"}'),
  ('comer-uno-bar','family','comer',2,'Bar Escondido','{"ciudad":"uno","momento":"tomar","antojo":"Tragos","resumen":"Se entra por una biblioteca.","lugar":"Calle Dos 2","verificado":"2040-01-03"}'),
  ('comer-tres','solo','comer',1,'Refugio de Montaña','{"ciudad":"tres","momento":"comer","antojo":"Comida típica","resumen":"Un plato caliente.","lugar":"Sendero 3","verificado":"2040-01-03"}');
+
+-- Destacados: con ficha propia y citando una actividad.
+insert into guides(id,scope,kind,position,title,body) values
+ ('destacado-uno-puente','family','destacado',1,'Puente Viejo','{"ciudad":"uno","resumen":"El puente que dio origen a la ciudad.","especial":"Lo levantaron los pescadores para cruzar sin barca.","ver":["El arco del medio"],"lugar":"Puente Viejo","lat":51.5,"lng":-0.1,"fotos":[{"path":"media/family/dia-1.jpg","title":"El puente","credit":"Quinta persona · CC0"}]}'),
+ ('destacado-uno-paseo','family','destacado',3,'Casco antiguo','{"ciudad":"uno","evento":"20000000-0000-4000-8000-000000000002","resumen":"Las calles más viejas."}'),
+ ('destacado-tres','solo','destacado',1,'Lago Reservado','{"ciudad":"tres","resumen":"Un lago para una persona.","especial":"Se llega a pie."}');

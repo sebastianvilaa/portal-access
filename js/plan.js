@@ -2,12 +2,15 @@ import { addDays } from './dates.js';
 import { agenda } from './flow.js';
 
 /**
- * Guía de cada destino. Tres tipos de registro en la tabla guides, iguales para todas las ciudades:
+ * Guía de cada destino. Cuatro tipos de registro en la tabla guides, iguales para todas las ciudades:
  *
  * dia   body: { ciudad, dia, resumen, foto, estado: 'definido' | 'propuesta', recorrido: [lugar, …], bloques: [bloque, …] }
  *       bloque: { momento, titulo, nota, lugares: [lugar, …], cerca: [lugar, …], opciones: [lugar, …], consejos: [{ tipo, texto }], practico: [texto, …] }
  *       lugar: { evento: id } | { alojamiento: 'ingreso' | 'salida' } | { idea: id } | { nombre, texto, ver: [texto, …], duracion, lugar, estado, enlace, foto, traslado: id de evento, parte: 'ida' | 'viaje' | 'llegada' }
  * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace }
+ *
+ * destacado body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, fotos, enlace }, con ficha propia; o { ciudad, idea: id } o { ciudad, evento: id }, y resumen si hace falta otra bajada:
+ *       el lugar ya tiene su ficha y se enlaza esa, sin repetir el contenido.
  *
  * comer body: { ciudad, momento: 'comer' | 'paso' | 'tomar' | 'ocasion', antojo, resumen, pedir: [texto, …], cerca, lugar, lat, lng, precio, puntaje, resenas, verificado, reserva, dias: [fecha, …], fotos, enlace }
  *       antojo: la palabra con la que alguien lo buscaría (Pastas, Pizza, Pub, Tragos). dias: fechas en que queda de paso. En la ciudad, lo típico va en editorial.platos: [{ nombre, texto }].
@@ -22,6 +25,14 @@ const VISITA = ['tour', 'actividad', 'comida'];
 export const esVisita = e => VISITA.includes(e.kind) && e.status !== 'cancelado';
 const visible = g => !g.body?.oculto;
 export const ideas = (data, city) => data.guides.filter(g => g.kind === 'idea' && g.body.ciudad === city && visible(g));
+/** Lo más representativo de la ciudad, en el orden cargado, con la ficha a la que lleva cada uno. Si lo que cita ya no está, no aparece. */
+export const destacados = (data, city) => data.guides.filter(g => g.kind === 'destacado' && g.body.ciudad === city && visible(g)).sort((a, b) => a.position - b.position).map(g => {
+  const { idea, evento, resumen } = g.body; if (!idea && !evento) return { id: g.id, title: g.title, resumen, foto: g.body.fotos?.[0], href: '#/idea/' + g.id };
+  if (idea) { const i = ideas(data, city).find(x => x.id === idea); return i && { id: g.id, idea, title: g.title, resumen: resumen || i.body.resumen, foto: i.body.fotos?.[0], href: '#/idea/' + idea }; }
+  const e = data.events.find(x => x.id === evento); return e && { id: g.id, title: g.title, resumen: resumen || e.description, foto: e.details?.fotos?.[0], href: '#/evento/' + evento };
+}).filter(Boolean);
+/** Las alternativas que no figuran ya entre los destacados, para no mostrar dos veces lo mismo en la ciudad. */
+export const otras = (data, city) => { const ya = destacados(data, city).map(d => d.idea); return ideas(data, city).filter(g => !ya.includes(g.id)); };
 /** Dónde comer y tomar algo, en el orden cargado. Con `day`, solo lo que queda de paso esa fecha. */
 export const comida = (data, city, day) => data.guides.filter(g => g.kind === 'comer' && g.body.ciudad === city && visible(g) && (!day || g.body.dias?.includes(day))).sort((a, b) => a.position - b.position);
 export const guiaDe = (data, city, day) => data.guides.find(g => g.kind === 'dia' && g.body.ciudad === city && g.body.dia === day && visible(g)) || null;
