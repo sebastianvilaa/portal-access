@@ -453,6 +453,13 @@ test('guía: la base rechaza lo que no se puede sostener', async () => {
     ['idea', { ...idea, fotos: [{ path: 'media/family/no.jpg', credit: 'x' }] }, /No existe la foto/], ['idea', { ...idea, fotos: [{ path: 'media/family/x.jpg' }] }, /crédito/], ['idea', { ...idea, fotos: [{ path: 'media/solo/y.jpg', credit: 'x' }] }, /media\/family/],
     ['dia', { ...dia, dia: '2041-01-01' }, /tiene que estar entre/], ['dia', { ...dia, dia: '2040-03-03' }, /ya tiene su guía/], ['dia', bloque({ nombre: 'x', estado: 'confirmado' }), /confirmado/], ['dia', bloque({ evento: '20000000-0000-4000-8000-000000000004' }), /No existe el evento/], ['dia', bloque({ idea: 'idea-tres' }), /No existe la alternativa/], ['dia', bloque({ nombre: 'x', foto: { path: 'media/family/x.jpg' } }), /crédito/], ['dia', { ...dia, bloques: [{ momento: 'siesta' }] }, /momento/]]) await assert.rejects(put(k, b, s), r, JSON.stringify(b));
 });
+test('destacados: cada tramo ve lo suyo; o cuentan qué es, o citan la ficha que ya lo cuenta', async () => {
+  assert.equal(await count(ids.family, 'guides', `kind='destacado'`), 2); assert.equal(await count(ids.admin, 'guides', `kind='destacado'`), 3);
+  const ok = { ciudad: 'uno', resumen: 'r', especial: 'e' }, put = (b, scope = 'family') => as(ids.admin, `insert into guides(id,scope,kind,title,body) values('z',$1,'destacado','Prueba',$2)`, [scope, b]), E1 = '20000000-0000-4000-8000-000000000002', E3 = '20000000-0000-4000-8000-000000000004';
+  await put({ ...ok, ver: ['v'], lugar: 'l' }); await put({ ciudad: 'uno', idea: 'idea-uno' }); await put({ ciudad: 'uno', evento: E1, resumen: 'r' });
+  for (const [b, r, s] of [[{ ciudad: 'uno', especial: 'e' }, /resumen/], [{ ciudad: 'uno', resumen: 'r' }, /especial/], [{ ...ok, encaja: 'x' }, /no admitida/], [{ ...ok, ver: 'x' }, /lista/], [ok, /ámbito/, 'solo'], [{ ciudad: 'uno', idea: 'idea-uno', especial: 'e' }, /no admitida/], [{ ciudad: 'uno', idea: 'idea-uno', evento: E1 }, /no los dos/],
+    [{ ciudad: 'uno', idea: 'idea-tres' }, /No existe la alternativa/], [{ ciudad: 'uno', evento: E3 }, /No existe el evento/], [{ ...ok, especial: 'Sale €10' }, /importes/i], [{ ...ok, fotos: [{ path: 'media/family/x.jpg' }] }, /crédito/]]) await assert.rejects(put(b, s), r, JSON.stringify(b));
+});
 test('comer: cada tramo ve lo suyo y la base exige lo verificado', async () => {
   assert.equal(await count(ids.family, 'guides', `kind='comer'`), 2); assert.equal(await count(ids.admin, 'guides', `kind='comer'`), 3);
   const ok = { ciudad: 'uno', momento: 'comer', antojo: 'Pizza', resumen: 'r', lugar: 'Calle 1', verificado: '2040-01-02' }, put = (b, scope = 'family') => as(ids.admin, `insert into guides(id,scope,kind,title,body) values('z',$1,'comer','Prueba',$2)`, [scope, b]);

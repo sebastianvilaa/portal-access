@@ -59,7 +59,7 @@ export function dayPage(id, day) {
   const citas = g ? (g.body.bloques || []).flatMap(b => [...(b.lugares || []), ...(b.cerca || []), ...(b.opciones || [])]).map(x => dato(x)?.foto) : [];
   return html`${head(c.name.toUpperCase(), nth > 0 && nth <= L.cityDays(c) ? `DÍA ${String(nth).padStart(2, '0')} DE ${String(L.cityDays(c)).padStart(2, '0')}` : 'EN CAMINO')}
     <div class="pad guia"><header class="intro"><p class="fecha">${D.weekday(day)} <em>${D.dayMonth(day)}</em></p><h2>${g?.title || titulo(c, day, blocks.flatMap(b => b.items).map(x => x.row).filter(Boolean))}</h2>${g ? html`<p>${g.body.resumen}</p>` : ''}${g?.body.estado === 'propuesta' ? html`<p class="dim">Propuesta, todavía abierta a cambios.</p>` : ''}</header>
-    ${blocks.length ? html`<ol class="tl dia">${blocks.map(bloque)}</ol>` : html`<div class="empty"><strong>Todavía sin planificar</strong><p>${P.ideas(S, c.id).length ? html`Hay ideas para este destino. <a href="#/ciudad/${c.id}?ver=alternativas">Verlas</a>` : 'Tiempo libre para recorrer.'}</p></div>`}
+    ${blocks.length ? html`<ol class="tl dia">${blocks.map(bloque)}</ol>` : html`<div class="empty"><strong>Todavía sin planificar</strong><p>${P.ideas(S, c.id).length ? html`Hay ideas para este destino. <a href="#/ciudad/${c.id}?ver=${P.otras(S, c.id).length ? 'alternativas' : 'destacados'}">Verlas</a>` : 'Tiempo libre para recorrer.'}</p></div>`}
     ${paseo ? html`<a class="btn ghost" href="${paseo}" target="_blank" rel="noopener">${icon('route')} Recorrido en Google Maps</a>` : ''}${mesa(c, day)}${beds(bed)}
     <nav class="dias-nav" aria-label="Otros días">${near(l[i - 1], 'Día anterior', '')}${near(l[i + 1], 'Día siguiente', 'sig')}</nav>${creditos(citas)}</div>`;
 }
@@ -91,18 +91,23 @@ export function comerPage(id, day) {
 
 // ---------- Alternativas sin día asignado ----------
 const CAMBIO = { libre: 'Entra en un rato libre', reemplaza: 'Pide reorganizar un día' };
-const ficha = g => { const p = g.body.fotos?.[0]; return html`<a class="line idea" href="#/idea/${g.id}">${p ? pic(p.path, '', '', p.pos) : html`<i class="sin">${icon('pin')}</i>`}<span><b>${g.title}</b><small>${g.body.resumen}</small></span>${icon('next')}</a>`; };
+const linea = (href, titulo, texto, p) => html`<a class="line idea" href="${href}">${p ? pic(p.path, '', '', p.pos) : html`<i class="sin">${icon('pin')}</i>`}<span><b>${titulo}</b><small>${texto}</small></span>${icon('next')}</a>`;
+const ficha = g => linea('#/idea/' + g.id, g.title, g.body.resumen, g.body.fotos?.[0]);
+/** Lo que hay que conocer de la ciudad: misma línea que una idea, y la ficha cuenta qué es. El mapa queda adentro. */
+export function destacados(c) {
+  const l = P.destacados(S, c.id); return l.length ? html`<section class="alternativas" id="destacados"><h2 class="h">DESTACADOS</h2>${l.map(d => linea(d.href, d.title, d.resumen, d.foto))}${creditos(l.map(d => d.foto))}</section>` : '';
+}
 /** Al final de la ciudad y en una lista corta: lo que cuenta cada idea está en su ficha. */
 export function alternativas(c) {
-  const l = P.ideas(S, c.id), A_LA_VISTA = 4; if (!l.length) return ''; const corta = l.length <= A_LA_VISTA + 1 ? l.length : A_LA_VISTA, resto = l.slice(corta);
+  const l = P.otras(S, c.id), A_LA_VISTA = 4; if (!l.length) return ''; const corta = l.length <= A_LA_VISTA + 1 ? l.length : A_LA_VISTA, resto = l.slice(corta);
   return html`<section class="alternativas" id="alternativas"><h2 class="h">OTRAS IDEAS</h2>${l.slice(0, corta).map(ficha)}${resto.length ? html`<details class="resto"><summary>Ver ${resto.length} más</summary>${resto.map(ficha)}</details>` : ''}${creditos(l.map(g => g.body.fotos?.[0]))}</section>`;
 }
 export function ideaPage(id) {
-  const g = S.guides.find(x => x.id === id && x.kind === 'idea'); if (!g) return gone(); const b = g.body, c = city(b.ciudad), l = b.fotos || [];
-  return html`${head('OTRA IDEA', c.name)}<section class="hero tall">${l.length > 1 ? html`<div class="slides" tabindex="0" role="group" aria-label="Fotos de ${g.title}">${l.map(p => html`<figure>${pic(p.path, '', p.title || '', p.pos)}</figure>`)}</div>` : l.length ? pic(l[0].path, '', l[0].title || '', l[0].pos) : cover(c)}<div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}<div class="when"><small>${CAMBIO[b.cambio]}</small><strong class="t">${g.title}</strong><span class="cap">${l[0]?.title || ''}</span></div></section>
+  const g = S.guides.find(x => x.id === id && (x.kind === 'idea' || x.kind === 'destacado' && x.body.especial)); if (!g) return gone(); const b = g.body, c = city(b.ciudad), l = b.fotos || [], destacado = g.kind === 'destacado' || P.destacados(S, c.id).some(d => d.idea === id);
+  return html`${head(destacado ? 'DESTACADO' : 'OTRA IDEA', c.name)}<section class="hero tall">${l.length > 1 ? html`<div class="slides" tabindex="0" role="group" aria-label="Fotos de ${g.title}">${l.map(p => html`<figure>${pic(p.path, '', p.title || '', p.pos)}</figure>`)}</div>` : l.length ? pic(l[0].path, '', l[0].title || '', l[0].pos) : cover(c)}<div class="shade"></div>${l.length > 1 ? html`<div class="dots" aria-hidden="true">${l.map((p, i) => html`<i class="${i ? '' : 'on'}" data-t="${p.title || ''}"></i>`)}</div>` : ''}<div class="when">${b.cambio ? html`<small>${CAMBIO[b.cambio]}</small>` : ''}<strong class="t">${g.title}</strong><span class="cap">${l[0]?.title || ''}</span></div></section>
     <div class="pad guia"><p class="lead">${b.resumen}</p>${b.especial ? html`<section><h2 class="h">QUÉ TIENE DE ESPECIAL</h2><p>${b.especial}</p></section>` : ''}
     ${b.ver?.length ? html`<section><h2 class="h">QUÉ VER Y HACER</h2>${bullets(b.ver)}</section>` : ''}
-    <section class="ours"><h2 class="h">CUÁNDO ENCAJARÍA</h2><p>${b.encaja}</p>${specs([['Tiempo', b.duracion], ['Precio orientativo', b.precio]])}${b.precio ? html`<p class="dim">Precio público por persona, revisado el ${D.dayMonth(b.verificado).toLowerCase()} de ${b.verificado.slice(0, 4)}. No es un gasto nuestro.</p>` : ''}</section>
+    ${b.encaja ? html`<section class="ours"><h2 class="h">CUÁNDO ENCAJARÍA</h2><p>${b.encaja}</p>${specs([['Tiempo', b.duracion], ['Precio orientativo', b.precio]])}${b.precio ? html`<p class="dim">Precio público por persona, revisado el ${D.dayMonth(b.verificado).toLowerCase()} de ${b.verificado.slice(0, 4)}. No es un gasto nuestro.</p>` : ''}</section>` : specs([['Tiempo', b.duracion]])}
     ${b.lugar ? html`<section><h2 class="h">DÓNDE QUEDA</h2><p>${b.lugar}</p>${spot(g, b, g.title, b.lugar)}</section>` : ''}
     <div class="row"><a class="btn" href="${donde({ nombre: g.title, lugar: b.lugar }, c)}" target="_blank" rel="noopener">${icon('pin')} Ver en el mapa</a>${site(b.enlace)}</div>${creditos(l)}</div>`;
 }
