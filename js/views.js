@@ -8,6 +8,7 @@ import { banner } from './grupo.js';
 import { indicaciones, deEstadia } from './indicaciones.js';
 import { alternativas, destacados, mesa, puerta } from './guia.js';
 import { comida, fechas } from './plan.js';
+import { actual } from './ticket.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
@@ -520,16 +521,25 @@ const owns = o => Object.entries(o).map(([c, n]) => fmt(n, c)).join(' · ');
 const inUsd = s => s.n && s.n === s.faltan.length + s.sinCotizacion.length ? '—' : `${s.approx ? '≈ ' : ''}${fmt(s.usd, 'USD')}`;
 const onlyUsd = o => Object.keys(o).every(c => c === 'USD');
 const STATE = { pagado: 'pagado', pendiente: 'pendiente de cobro', estimado: 'estimado' };
+const rubro = c => (c = actual(c)) === 'Actividades' ? 'Excursiones y actividades' : c;
+/** Los renglones que quedaron abiertos: siguen así después de editar un gasto o de salir y volver. */
+const abiertos = new Set();
+export const abierto = d => abiertos[d.open ? 'add' : 'delete'](d.dataset.g);
 export function budget(q, r) {
   if (!pays()) return gone();
   const solo = admin() && q.get('tramo') === 'solo', sc = solo ? 'solo' : 'family', l = S.expenses.filter(e => e.scope === sc), b = S.budgets.find(x => x.scope === sc), live = l.filter(e => !e.alternative), open = F.choices(S).flatMap(g => g.opts.map(x => x.id));
   const of = (...s) => L.sum(live.filter(e => s.includes(e.status)), r?.rates), all = L.sum(live, r?.rates), paid = of('pagado'), left = of('pendiente', 'estimado');
   const total = (cls, name, s, extra = '') => html`<section class="total ${cls}"><small>${name}</small><strong>${inUsd(s)}</strong>${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}${extra}</section>`;
   const part = (name, s) => s.n ? html`<div class="kv"><dt>${name}</dt><dd>${inUsd(s)}${onlyUsd(s.own) ? '' : html`<span class="own">${owns(s.own)}</span>`}</dd></div>` : '';
-  const bars = (key, name) => { const names = [...new Set(live.map(e => name(e[key])))], rows = names.map(k => [k, L.sum(live.filter(e => name(e[key]) === k), r?.rates)]).sort((a, c) => c[1].usd - a[1].usd), mx = rows[0]?.[1].usd || 1;
-    return rows.map(([k, s]) => html`<div class="bar"><span>${k}</span><i style="--w:${(s.usd / mx * 100).toFixed(1)}%"></i><b>${s.approx ? '≈ ' : ''}${s.n === s.faltan.length + s.sinCotizacion.length ? '—' : Math.round(s.usd).toLocaleString('es-AR')}</b>${onlyUsd(s.own) && !s.faltan.length ? '' : html`<small class="own">${[onlyUsd(s.own) ? '' : owns(s.own), s.faltan.length && 'falta algún importe'].filter(Boolean).join(' · ')}</small>`}</div>`); };
   const due = live.filter(e => e.status !== 'pagado' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
-  const row = e => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.covers?.some(x => open.includes(x)) ? e.alternative ? 'la otra opción, no suma' : 'falta elegir: por ahora suma esta' : e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
+  const row = (e, sin) => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[sin !== 'category' && rubro(e.category), sin !== 'city_id' && city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.covers?.some(x => open.includes(x)) ? e.alternative ? 'la otra opción, no suma' : 'falta elegir: por ahora suma esta' : e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.alternative ? '' : e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
+  // Cada renglón dice cuánto se pagó y cuánto falta; al tocarlo se abre ahí mismo con sus gastos.
+  const int = n => n.toLocaleString('es-AR'), sinDato = s => [s.faltan && `${s.faltan} sin importe`, s.sinCotizacion && `${s.sinCotizacion} sin cotización`].filter(Boolean).join(' y '), more = s => sinDato(s) && (s.known ? ` + ${sinDato(s)}` : `: ${sinDato(s)}`);
+  const says = (cls, word, s, whole) => s.n ? html`<span class="${cls}">${word}${whole || !s.known ? '' : html` <b>${s.approx ? '≈ ' : ''}${int(s.usd)}</b>`}${more(s)}</span>` : '';
+  const group = (key, k, its, s, mx) => { const { all, total: t, paid: p, left: f } = s, id = `${sc}|${key}|${k}`, w = x => (x / mx * 100).toFixed(1) + '%', order = e => e.alternative ? 2 : e.status === 'pagado' ? 1 : 0;
+    return html`<details class="rubro" data-g="${id}" ${abiertos.has(id) ? raw('open') : ''}><summary><b>${k}</b><strong>${p.known + f.known ? `${all.approx ? '≈ ' : ''}${int(t)}` : '—'}</strong>${icon('next')}<i style="--p:${w(p.exact)};--w:${w(all.usd)}"></i><small>${says('ya', f.n ? 'Pagado' : 'Todo pagado', p, !f.n)}${says('falta', p.n ? 'Falta pagar' : 'Todo por pagar', f, !p.n)}</small></summary>
+    <div class="desglose">${[...its].sort((a, c) => order(a) - order(c)).map(e => row(e, key))}<p class="suma"><span>Suma</span><b>${inUsd(all)}${onlyUsd(all.own) ? '' : html`<span class="own">${owns(all.own)}</span>`}</b></p>${sinDato({ faltan: all.faltan.length, sinCotizacion: all.sinCotizacion.length }) ? html`<p class="dim">No incluye ${[...all.faltan, ...all.sinCotizacion].map(e => e.concept).join(', ')}: ${all.faltan.length ? 'todavía no se sabe el importe' : 'falta la cotización'}.</p>` : ''}</div></details>`; };
+  const groups = (key, name) => { const rows = [...new Set(live.map(e => name(e[key])))].map(k => { const its = l.filter(e => name(e[key]) === k); return [k, its, L.split(its, r?.rates)]; }).sort((a, c) => c[2].all.usd - a[2].all.usd), mx = rows[0]?.[2].all.usd || 1; return html`<div class="rubros-l">${rows.map(([k, its, s]) => group(key, k, its, s, mx))}</div>`; };
   return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
   <div class="shoot"><button class="btn cam" data-act="shoot-expense">${icon('cam')} Foto del ticket</button><button class="btn ghost" data-act="shoot-expense" data-galeria="1">${icon('image')} Galería</button><button class="btn ghost" data-act="new-expense">${icon('edit')} Escribir</button></div>
   ${total('todo', 'COSTO TOTAL ESTIMADO', all)}
@@ -539,8 +549,8 @@ export function budget(q, r) {
   <p class="dim">${all.approx || !r ? html`<b>≈</b> es aproximado. ` : ''}${r ? html`Cotización del ${r.date}, de <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a>. ` : ''}Sin ese signo, es el débito real o un precio en dólares. Suma solo lo registrado acá.</p>
   ${b?.initial ? html`<dl>${fact('Presupuesto inicial', fmt(b.initial, b.currency))}</dl>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
   ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)}</small></span><b class="amt">${usd(L.value(e, r?.rates))}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}</b></div>`)}` : ''}
-  ${live.length ? html`<h2 class="h">POR CIUDAD <small>en USD</small></h2>${bars('city_id', x => city(x)?.name || 'General')}<h2 class="h">POR CATEGORÍA <small>en USD</small></h2>${bars('category', x => x)}` : ''}
-  <h2 class="h">MOVIMIENTOS</h2>${l.length ? l.map(row) : empty('Todavía no hay gastos', 'Sacale una foto a un ticket o escribí el importe.')}</div>`;
+  ${live.length ? html`<h2 class="h">POR CIUDAD <small>en USD</small></h2><p class="dim leyenda">Tocá un renglón para ver sus gastos.</p>${groups('city_id', x => city(x)?.name || 'General')}<h2 class="h">POR CATEGORÍA <small>en USD</small></h2>${groups('category', rubro)}` : ''}
+  <h2 class="h">MOVIMIENTOS</h2>${l.length ? l.map(e => row(e)) : empty('Todavía no hay gastos', 'Sacale una foto a un ticket o escribí el importe.')}</div>`;
 }
 
 // ---------- Administración ----------

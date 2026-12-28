@@ -276,7 +276,7 @@ const REVIEW = 'Elegí qué versión queda en Más › Viaje sin conexión.';
 const done = ok => toast(ok === 'conflicto' ? `Otra persona cambió esto antes. ${REVIEW}` : ok ? 'Guardado.' : 'Guardado en el teléfono. Se envía al recuperar la conexión.');
 /** Elegir entre dos reservas cambia varias fichas a la vez: lo hace la base, todo o nada, y por eso necesita conexión. */
 async function bed(id, what, said) { await db.rpc('alojamiento_elegir', { p_id: id, p_accion: what }); await store.sync(); render(true); toast(said); }
-async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true); }
+async function save(table, row, old, extra = {}) { done(await change(old ? { op: 'update', table, match: { id: old.id }, version: old.version, patch: row, ...extra } : { op: 'insert', table, row: { id: uuid(), ...row }, ...extra })); render(true, table === 'expenses'); } // en Presupuesto, lo que se miraba queda a la vista aunque arriba aparezca o se vaya un aviso
 async function photo(f) { if (!f) return {}; const path = `photos/${me().user_id}/${uuid()}.jpg`; return { path, blob: await shrink(f) }; }
 const quick = async o => { await store.quick(o, paint, () => toast('Un cambio no se pudo enviar. Revisalo en Más › Viaje sin conexión.')); render(true); };
 /** Ciudad donde estaba la familia ese día. En un día de traslado gana la de llegada. */
@@ -494,7 +494,7 @@ document.addEventListener('click', async e => {
 });
 function searchDocs() { const l = $('#doc-list'); l.style.minHeight = Math.min(l.offsetHeight, innerHeight) + 'px'; l.innerHTML = String(html`${V.docList({ ...l.dataset, texto: $('#doc-q').value })}`); }
 document.addEventListener('input', e => { if (e.target.id === 'doc-q') searchDocs(); else if (e.target.closest('.conv')) fx(); });
-document.addEventListener('toggle', e => { if (e.target.matches?.('.city-docs') && !$('#doc-q').value && !$('#doc-list').dataset.tipo) sessionStorage.setItem('docs', JSON.stringify([...document.querySelectorAll('.city-docs[open]')].map(d => d.dataset.c))); }, true);
+document.addEventListener('toggle', e => { if (e.target.matches?.('.rubro')) V.abierto(e.target); if (e.target.matches?.('.city-docs') && !$('#doc-q').value && !$('#doc-list').dataset.tipo) sessionStorage.setItem('docs', JSON.stringify([...document.querySelectorAll('.city-docs[open]')].map(d => d.dataset.c))); }, true);
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.pref) prefs.set({ [t.dataset.pref]: t.value });

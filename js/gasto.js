@@ -1,9 +1,9 @@
 // Anotar un gasto: una foto del ticket o el importe, y nada más. El resto se deduce, se ve en una línea y se corrige con un toque.
 import { html, raw, $, icon, sheet, closeSheet, prefs } from './ui.js';
 import { S, me, fileUrl } from './store.js';
-import { RUBROS, MONEDAS, importe, monedaDe, rubro } from './ticket.js';
+import { RUBROS, MONEDAS, importe, monedaDe, rubro, actual } from './ticket.js';
 import * as D from './dates.js';
-const ICONO = { Comida: 'fork', Transporte: 'train', Compras: 'bag', Actividades: 'ticket', Alojamiento: 'bed', Otros: 'grid' }, ESTADO = [['pagado', 'Ya está pagado'], ['pendiente', 'Falta pagar'], ['estimado', 'Es una estimación']];
+const ICONO = { Comidas: 'fork', Traslados: 'taxi', Transporte: 'train', Compras: 'bag', Actividades: 'ticket', Alojamiento: 'bed', Otros: 'grid' }, ESTADO = [['pagado', 'Ya está pagado'], ['pendiente', 'Falta pagar'], ['estimado', 'Es una estimación']];
 const plata = (n, c) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: c, currencyDisplay: 'code' }).format(n);
 const escrito = n => n == null ? '' : String(n).replace('.', ',');
 const opts = (l, v) => l.map(([k, t]) => html`<option value="${k}" ${String(k) === String(v ?? '') ? raw('selected') : ''}>${t}</option>`);
@@ -14,7 +14,7 @@ export const pagador = scope => scope === 'family' ? S.members.find(m => m.role 
  *  usos: { hoy, ciudadDe(día), admin, guardar(datos, foto), borrar } */
 export function abrir({ e = null, foto = null, solo = false, usos }) {
   const hoy = usos.hoy(), propio = id => S.cities.find(c => c.id === id)?.scope, mio = !!e; let archivo = null, vista = '', tarea = 0;
-  const v = { status: 'pagado', paid_on: hoy, city_id: usos.ciudadDe(hoy), category: null, refunded: 0, covers: [], ...e }, tocado = new Set(mio ? Object.keys(e).filter(k => e[k] != null && e[k] !== '') : []);
+  const v = { status: 'pagado', paid_on: hoy, city_id: usos.ciudadDe(hoy), category: null, refunded: 0, covers: [], ...e, ...(e && { category: actual(e.category) }) }, tocado = new Set(mio ? Object.keys(e).filter(k => e[k] != null && e[k] !== '') : []);
   const ambito = () => solo ? 'solo' : propio(v.city_id) || 'family'; if (!mio) v.scope = ambito();
   const local = () => monedaDe(S.cities.find(c => c.id === v.city_id)); if (!mio) { v.currency = local() || prefs.get().moneda || 'EUR'; v.payer = pagador(v.scope); }
   const varias = v.covers?.length > 1, monedas = [...new Set([...MONEDAS, v.currency])], gente = [...new Set([...S.members.map(m => m.display_name), ...S.expenses.map(x => x.payer)].filter(Boolean))], rubros = [...new Set([...RUBROS, v.category].filter(Boolean))];

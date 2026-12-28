@@ -1,5 +1,8 @@
 // Entiende un ticket ya leído: importe, moneda, fecha, comercio y rubro. Todo es una propuesta que la persona confirma.
-export const RUBROS = ['Comida', 'Transporte', 'Compras', 'Actividades', 'Alojamiento', 'Otros'];
+/** Transporte es ir de una ciudad a otra; Traslados, moverse dentro de una, también hasta el aeropuerto. */
+export const RUBROS = ['Comidas', 'Traslados', 'Transporte', 'Actividades', 'Alojamiento', 'Compras', 'Otros'];
+/** Como se guardaba antes, o como puede llegar escrito, y su nombre de hoy. */
+export const actual = c => ({ Comida: 'Comidas', Traslado: 'Traslados', Transportes: 'Transporte', Excursiones: 'Actividades', 'Excursiones y actividades': 'Actividades', Alojamientos: 'Alojamiento' })[c] || c;
 export const MONEDAS = ['EUR', 'GBP', 'CHF', 'USD', 'ARS'];
 const PAIS = { GB: 'GBP', CH: 'CHF', LI: 'CHF', AR: 'ARS', US: 'USD', AD: 'EUR', AT: 'EUR', BE: 'EUR', CY: 'EUR', DE: 'EUR', EE: 'EUR', ES: 'EUR', FI: 'EUR', FR: 'EUR', GR: 'EUR', HR: 'EUR', IE: 'EUR', IT: 'EUR', LT: 'EUR', LU: 'EUR', LV: 'EUR', MC: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SI: 'EUR', SK: 'EUR' };
 /** La moneda que se usa en una ciudad, o null si no se conoce. */
@@ -69,11 +72,12 @@ function fecha(t, hoy) {
   return out[0] || null;
 }
 
-const PISTAS = [
+const PISTAS = [ // con igual puntaje gana la primera: «taxi al hotel» es un traslado
+  ['Traslados', /\b(taxi|cab|uber|bolt|freenow|cabify|metro|subte|underground|tube|tfl|bus|autobus|tram|tranvia|luas|dart|emt|leap|oyster|traslado|transfer|shuttle|al aeropuerto|airport express|heathrow express|gatwick express|stansted express|aerobus|aircoach|airlink)\b/],
   ['Alojamiento', /\b(hotel|hostel|hostal|b&b|guest ?house|airbnb|booking|apartment|apart\w*|auberge|room charge|city tax|kurtaxe|taxe de sejour)\b/],
-  ['Transporte', /\b(taxi|cab|uber|bolt|freenow|cabify|train|trains|rail\w*|tren|metro|underground|tfl|bus|autobus|coach|tram|luas|dart|irish rail|sbb|cff|bls|sncf|ter|cfl|renfe|emt|lner|avanti|scotrail|northern|gare|bahn\w*|seilbahn|billete|fahrkarte|parking|parkhaus|garage|peaje|peage|maut|toll|petrol|diesel|gasolina|benzin|essence|fuel|ferry|aerobus|leap|oyster)\b/],
+  ['Transporte', /\b(train|trains|rail\w*|tren|coach|flixbus|megabus|irish rail|sbb|cff|bls|sncf|ter|cfl|renfe|lner|avanti|scotrail|northern|gare|bahn\w*|seilbahn|fahrkarte|parking|parkhaus|garage|peaje|peage|maut|toll|petrol|diesel|gasolina|benzin|essence|fuel|ferry|vuelo|flight|airlines?|iberia|ryanair|easyjet|volotea|vueling|aer lingus)\b/],
   ['Actividades', /\b(museum|museo|musee|gallery|galeria|castle|castillo|chateau|cathedral|catedral|abbey|minster|palace|palacio|tour|tours|excursion|entradas?|admission|admit|exhibition|theatre|teatro|cinema|cine|zoo|tower|stadium|distillery|experience)\b/],
-  ['Comida', /\b(restaurante?|ristorante|brasserie|bistro\w*|cafe|cafeteria|caffe|coffee|costa|starbucks|pret|greggs|pub|bar|inn|tavern\w*|tapas|cerveceria|pizz\w*|trattoria|burger|mcdonald\w*|kfc|nando\w*|five guys|subway|bakery|boulangerie|panaderia|backerei|baeckerei|konditorei|patisserie|gelat\w*|helad\w*|grill|kitchen|food|takeaway|deli|sushi|noodle|fish|chips|pint|lager|ale|beer|bier|biere|cerveza|cana|vino|wine|wein|menu|table|tisch|mesa|couverts?|covers|comensales|gaste|tesco|sainsbury\w*|waitrose|asda|morrisons|co-?op|lidl|aldi|marks & spencer|m&s|spar|centra|supervalu|dunnes|mercadona|carrefour\w*|monoprix|franprix|casino|auchan|leclerc|dia|ahorramas|migros\w*|denner|volg|cactus|delhaize|albert heijn|supermar\w*|supermercado|alimentacion|grocer\w*|groceries|brot|kase|fromage|sandwich|almuerzo|cena|desayuno|merienda|comida|lunch|dinner|breakfast|helado|birra|empanadas?|super)\b/],
+  ['Comidas', /\b(restaurante?|ristorante|brasserie|bistro\w*|cafe|cafeteria|caffe|coffee|costa|starbucks|pret|greggs|pub|bar|inn|tavern\w*|tapas|cerveceria|pizz\w*|trattoria|burger|mcdonald\w*|kfc|nando\w*|five guys|subway|bakery|boulangerie|panaderia|backerei|baeckerei|konditorei|patisserie|gelat\w*|helad\w*|grill|kitchen|food|takeaway|deli|sushi|noodle|fish|chips|pint|lager|ale|beer|bier|biere|cerveza|cana|vino|wine|wein|menu|table|tisch|mesa|couverts?|covers|comensales|gaste|tesco|sainsbury\w*|waitrose|asda|morrisons|co-?op|lidl|aldi|marks & spencer|m&s|spar|centra|supervalu|dunnes|mercadona|carrefour\w*|monoprix|franprix|casino|auchan|leclerc|dia|ahorramas|migros\w*|denner|volg|cactus|delhaize|albert heijn|supermar\w*|supermercado|alimentacion|grocer\w*|groceries|brot|kase|fromage|sandwich|almuerzo|cena|desayuno|merienda|comida|lunch|dinner|breakfast|helado|birra|empanadas?|super)\b/],
   ['Compras', /\b(shop|store|tienda|boutique|souvenir\w*|gift|regalos?|h&m|zara|primark|uniqlo|decathlon|boots|superdrug|pharma\w*|farmacia|apoth\w*|drogerie|dm|fnac|ikea|hema|media ?markt|bookshop|libreria|waterstones|ropa|remera)\b/]];
 /** El rubro según las palabras que aparecen. Las primeras líneas, donde está el nombre, pesan más. */
 export function rubro(texto, nombre = '') {
