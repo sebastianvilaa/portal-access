@@ -278,6 +278,8 @@ test('presentaciones: solo las lee quien administra y el código no abre nada', 
   await denied(as(ids.admin, `update stage set started_at=now()`)); await denied(as(ids.admin, 'select 1 from private.stage_keys')); await denied(as(ids.family, `select stage_arm('x',true)`)); await denied(as(null, `select stage_arm('x',true)`));
   const call = async k => (await as(null, 'select stage_signal($1) v', [k], { keep: true })).rows[0].v; assert.equal(await call('llave'), false);
   await as(ids.admin, `select stage_arm('x',true)`, [], { keep: true }); assert.deepEqual([await call('otra'), await call('llave'), await call('llave')], [false, true, true]); await as(ids.admin, `select stage_arm('x',false)`, [], { keep: true }); assert.equal(await call('llave'), false);
+  await pool.query(`insert into stage(id,data) values('x2','{"titulo":"Otra versión","codigo":"x"}')`); await as(ids.admin, `select stage_arm('x2',true)`, [], { keep: true }); assert.deepEqual([await call('otra'), await call('llave')], [false, true]);
+  assert.deepEqual((await pool.query('select id, started_at is not null s from stage order by id')).rows, [{ id: 'x', s: false }, { id: 'x2', s: true }]);
   await pool.query('delete from private.stage_keys'); await pool.query('delete from stage');
 });
 test('fichas: ámbito de las fotos, sin importes ni PIN, y galería desde un enlace', async () => {
