@@ -79,3 +79,12 @@ insert into guides(id,scope,kind,position,title,body,source,checked_on) values
  ('contacto-aa','family','contacto',1,'País A','{"cc":"AA","consulado":{"nombre":"Consulado de Prueba","tel":"+44 20 0000 0001","guardia":"+44 7000 000002","direccion":"Calle Consular 1"},"policia":[{"nombre":"Policía, si no es urgente","tel":"101"}],"medico":[{"nombre":"Consejo médico","tel":"111"}]}','https://example.test/consulado','2040-01-02'),
  ('contacto-cc','solo','contacto',2,'País C','{"cc":"CC","consulado":{"nombre":"Consulado Reservado","tel":"+41 00 000 00 03"}}',null,null),
  ('contacto-aerolinea','family','contacto',10,'Aerolínea','{"empresa":"Aerolínea","tel":[{"nombre":"Atención","tel":"+34 900 000 004","nota":"Las 24 horas"}],"perdido":"Cobra un cargo por pasarte al próximo vuelo.","valija":"Se sigue con el número de reclamo."}','https://example.test/aerolinea','2040-01-02');
+
+-- Valija: la base se copia a cada persona; lo de administración, solo a quien administra.
+insert into private.valija_base(clave,para,texto,nota,grupo,orden,rearmar,al_salir) values
+ ('pasaporte','cada uno','Pasaporte',null,'A mano',10,true,null),('remedios','cada uno','Remedios propios','En el equipaje de mano','A mano',20,true,null),('campera','cada uno','Campera impermeable',null,'Ropa',30,false,null),
+ ('adaptadores','familia','Adaptadores tipo G','Uno por persona','Para compartir',10,true,null),('botiquin','familia','Botiquín',null,'Para compartir',20,false,null),
+ ('mochila','admin','Mochila de prueba sola',null,'Para seguir solo',50,false,null),('candado','admin','Candado de prueba',null,'Al salir de Dos',60,true,'dos');
+select private.valija_sembrar(null); select private.valija_sembrar(user_id) from members;
+insert into reminders(id,scope,title,fires_at,clave) values ('60000000-0000-4000-8000-000000000011','family','La valija, con tiempo','2040-02-23 13:00Z','valija:semana'),('60000000-0000-4000-8000-000000000012','family','Mañana salimos: revisá la valija','2040-02-29 13:00Z','valija:vispera');
+update cities set editorial = editorial || '{"clima":{"min":9,"max":19}}' where id = 'uno'; update cities set editorial = editorial || '{"clima":{"min":6,"max":17}}' where id = 'tres';

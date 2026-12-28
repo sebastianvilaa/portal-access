@@ -38,7 +38,7 @@ const TABLES = {
   settings: 'select=data', cities: 'select=*&order=position', lodgings: 'select=*&order=checkin_date', events: 'select=*&order=day,starts',
   guides: 'select=*&order=position', documents: 'select=*&order=title', places: 'select=*&order=name', place_votes: 'select=*',
   missions: 'select=*&order=position', journal: 'select=*&order=day.desc,created_at.desc', reminders: 'select=*&order=fires_at',
-  members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*', tasks: 'select=*&order=title', pagos: 'select=*', flight_status: 'select=*', vistos: 'select=*&order=seen_at',
+  members: 'select=*&order=display_name', expenses: 'select=*&order=paid_on.desc.nullslast', budgets: 'select=*', tasks: 'select=*&order=title', pagos: 'select=*', flight_status: 'select=*', vistos: 'select=*&order=seen_at', valija: 'select=*&order=orden',
 };
 const blank = () => ({ ...Object.fromEntries(Object.keys(TABLES).map(t => [t, []])), at: null, legacy: null, marcas: {} });
 export let S = blank();
@@ -179,7 +179,8 @@ async function run() {
       if (o.op === 'delete') await db.remove(o.table, o.match);
       if (o.op === 'update') {
         const r = await db.update(o.table, o.version ? { ...o.match, version: o.version } : o.match, o.patch);
-        if (!r?.length && !await arrived(o)) { await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'conflicto' })); continue; }
+        if (!r?.length && o.table !== 'valija' && !await arrived(o)) { // lo que otro ya quitó de la valija no es un conflicto
+          await tx('outbox', 'readwrite', s => s.put({ ...o, error: 'conflicto' })); continue; }
       }
       await tx('outbox', 'readwrite', s => s.delete(o.n));
     } catch (e) {
