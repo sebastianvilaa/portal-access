@@ -172,3 +172,9 @@ test('renglones de una foto torcida: cada importe queda con su texto', () => {
   const a = Math.tan(6 * Math.PI / 180), k = Math.cos(6 * Math.PI / 180), caja = (t, x, y, w) => ({ t, x, y: y + x * a, w, h: 20, ux: k, uy: Math.sin(6 * Math.PI / 180), fe: 0.95 });
   assert.deepEqual(filas([caja('Café', 60, 100, 60), caja('2,10', 420, 100, 50), caja('Torta', 65, 130, 70), caja('4,30', 420, 130, 50), caja('TOTAL', 65, 160, 70), caja('6,40', 420, 160, 50)]).map(f => f.t), ['Café  2,10', 'Torta  4,30', 'TOTAL  6,40']);
 });
+test('presentación por actos: plano vigente, vuelta del audio y textos con hora y días', async () => {
+  const { plano, enAudio, texto, medios } = await import('../js/actos.js'); const a = { planos: [{ en: 0 }, { en: 2 }, { en: 5.5 }], bucle: [4, 6] };
+  assert.deepEqual([0, 1.9, 2, 9].map(t => plano(a, t)), [0, 0, 1, 2]); assert.deepEqual([3, 6, 7, 9.5].map(t => enAudio(a, t)), [3, 6, 5, 5.5]); assert.equal(enAudio({}, 99), 99);
+  assert.equal(texto('{{x}} {hora} {faltan:2040-01-31} {{no}}', { x: 'Hola' }, new Date(2040, 0, 1, 9, 5)), 'Hola 9:05 30 '); assert.equal(texto('{faltan:2020-01-01}', {}, new Date(2040, 0, 1)), '0');
+  assert.deepEqual(medios({ piezas: { z: '<img data-m="media/solo/a.jpg">' }, actos: [{ audio: 'media/solo/b.mp3', planos: [{ html: '<img data-m="media/solo/a.jpg"><img data-m="media/family/c-1.png">' }] }] }), ['media/solo/a.jpg', 'media/family/c-1.png']);
+});
