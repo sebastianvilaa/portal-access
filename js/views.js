@@ -38,13 +38,8 @@ const pagoTag = id => { const s = pago(id); return s ? html`<span class="pago-t 
 /** Qué significa cada ícono, solo con los que aparecen en esa lista. */
 const pagoKey = rows => { const l = Object.keys(PAGO).filter(k => rows.some(r => pago(r.e?.id || r.s.type === 'in' && !r.s.opts && r.s.l.id) === k)); return l.length ? html`<p class="pago-key">${l.map(s => html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>`)}</p>` : ''; };
 export const chip = s => html`<span class="chip ${s}">${LABEL[s] || s}</span>`;
-/** El mismo texto que llega al celular. */
-const saleAlert = t => {
-  const s = saleOf(t), v = t.venta, from = s?.espera && (v.desde || v.hasta && D.addDays(v.hasta, -30)), n = t.title.split(': ')[0]; // antes de la ventana es un recordatorio propio
-  return !s || s.espera && (!from || from > dayNow()) ? t.title : s.espera || s.cuando ? `Fijate si ya se puede ${v.accion || 'comprar'}: ${n}` : `${s.texto}: ${n}`;
-};
 /** Avisos ya vencidos: los recordatorios sueltos y los de pendientes que siguen abiertos. */
-export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: saleAlert(t), fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date() && !(r.by_user && r.by_user === me()?.user_id)).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
+export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: t.title, fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date() && !(r.by_user && r.by_user === me()?.user_id)).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
 const unread = () => alerts().some(r => r.fires_at > (localStorage.getItem('avisos') || ''));
 /** La foto de cada persona, o sus iniciales si no puso ninguna. */
 export const face = (m, cls = '') => html`<span class="avatar ${cls}">${m?.initials}${pic(m?.photo_path)}</span>`;
@@ -194,7 +189,7 @@ function cityView(c, day, live) {
   ${live ? html`${seeking()}${pantalla()}${urgent()}` : ''}<div class="pad">${live ? html`<div class="tabs" role="tablist">${[['hoy', 'HOY'], ['manana', 'MAÑANA'], ['todo', 'ITINERARIO']].map(([k, l]) => html`<button role="tab" aria-selected="${String(tab === k)}" data-act="tab" data-v="${k}">${l}</button>`)}</div>` : ''}
     ${nx && show === 'hoy' ? html`<p class="soon" data-soon="${nx.at.toISOString()}">Próximo: <b>${nx.e.title}</b> en <span>${D.duration(Date.now(), nx.at)}</span></p>` : ''}
     ${show === 'todo' ? days(c) : html`<h2 class="h">LO QUE TENEMOS ${show === 'hoy' ? 'HOY' : 'MAÑANA'}</h2>${puerta(d)}${rows.length ? line(rows) : empty('Día sin planes fijos', 'Tiempo libre para recorrer.')}`}
-    ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>` : ''}
+    ${live && show !== 'todo' ? html`<div class="quick">${first ? html`<a href="${L.docsFor(first, tickets()).length ? '#/docs?evento=' + first.id : '#/evento/' + first.id}">${icon('ticket', 'hot')}Ver reserva</a><a href="${gdir(first.maps_query || first.place || c.name)}" target="_blank" rel="noopener">${icon('nav')}Cómo llegar</a><a href="#/evento/${first.id}">${icon('mark')}Detalles</a>` : html`<a href="#/docs">${icon('ticket', 'hot')}Pasajes</a><a href="#/explorar">${icon('compass')}Qué hacer</a><a href="#/ciudad/${c.id}">${icon('mark')}La ciudad</a>`}</div>${pays() ? html`<button class="anotar" data-act="new-expense">${icon('plus')}Anotar un gasto</button>` : ''}` : ''}
     ${show === 'todo' ? html`${toDecide(c, lodge)}${settled(lodge)}` : beds(lodge)}${mesa(c, live && show !== 'todo' ? d : null)}
     ${admin() && show === 'todo' ? S.lodgings.filter(l => l.status === 'cancelado' && l.city_id === c.id).map(l => other(l.id, 'Alojamiento cancelado')) : ''}
     ${live ? html`<a class="btn ghost" href="#/ciudad/${c.id}">Conocer ${c.name} ${icon('arrow')}</a>` : html`${story(c)}${alternativas(c)}`}</div>`;
@@ -531,6 +526,7 @@ export function budget(q, r) {
   const due = live.filter(e => e.status !== 'pagado' && e.due_on).sort((a, c) => a.due_on.localeCompare(c.due_on));
   const row = e => { const v = L.value(e, r?.rates), back = Number(e.refunded || 0); return html`<button class="line" data-act="edit-expense" data-id="${e.id}"><span><b>${e.concept}</b><small>${[e.category, city(e.city_id)?.name, e.paid_on && D.dayMonth(e.paid_on), e.payer && `pagó ${e.payer}`, back && `reintegro ${fmt(back, e.currency)}`, e.covers?.some(x => open.includes(x)) ? e.alternative ? 'la otra opción, no suma' : 'falta elegir: por ahora suma esta' : e.alternative && 'alternativa, no suma'].filter(Boolean).join(' · ')}</small></span><b class="amt ${e.status}">${usd(v)}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}<small>${e.alternative ? 'alternativa' : STATE[e.status]}${v.real ? ' · débito real' : ''}</small></b></button>`; };
   return html`${head('PRESUPUESTO', 'SOLO VISIBLE PARA QUIEN TIENE PERMISO', true, add('new-expense', 'Registrar gasto'))}<div class="pad">${admin() ? html`<div class="tabs two"><a href="#/mas/presupuesto" aria-current="${String(!solo)}">EN FAMILIA</a><a href="#/mas/presupuesto?tramo=solo" aria-current="${String(solo)}">SOLO</a></div>` : ''}
+  <div class="shoot"><button class="btn cam" data-act="shoot-expense">${icon('cam')} Foto del ticket</button><button class="btn ghost" data-act="shoot-expense" data-galeria="1">${icon('image')} Galería</button><button class="btn ghost" data-act="new-expense">${icon('edit')} Escribir</button></div>
   ${total('todo', 'COSTO TOTAL ESTIMADO', all)}
   ${all.faltan.length ? html`<div class="alert"><b>El total todavía no incluye</b><p>${all.faltan.map(e => e.concept).join(', ')}.</p><small>Falta saber ${all.faltan.length === 1 ? 'su importe' : 'sus importes'}.</small></div>` : ''}
   ${all.sinCotizacion.length ? html`<div class="alert"><b>Faltan cotizaciones</b><p>${all.sinCotizacion.length === 1 ? 'Hay 1 gasto' : `Hay ${all.sinCotizacion.length} gastos`} en otra moneda sin sumar a los totales. Se completa al conectarte.</p></div>` : ''}
@@ -539,7 +535,7 @@ export function budget(q, r) {
   ${b?.initial ? html`<dl>${fact('Presupuesto inicial', fmt(b.initial, b.currency))}</dl>` : ''}${admin() ? html`<button class="link" data-act="edit-budget" data-v="${sc}">${b?.initial ? 'Cambiar' : 'Definir'} presupuesto inicial</button>` : ''}
   ${due.length ? html`<h2 class="h">PRÓXIMOS COBROS</h2>${due.map(e => html`<div class="line">${icon('cal', 'hot')}<span><b>${e.concept}</b><small>${D.dayMonth(e.due_on)}</small></span><b class="amt">${usd(L.value(e, r?.rates))}${own(e) ? html`<span class="own">${own(e)}</span>` : ''}</b></div>`)}` : ''}
   ${live.length ? html`<h2 class="h">POR CIUDAD <small>en USD</small></h2>${bars('city_id', x => city(x)?.name || 'General')}<h2 class="h">POR CATEGORÍA <small>en USD</small></h2>${bars('category', x => x)}` : ''}
-  <h2 class="h">MOVIMIENTOS</h2>${l.length ? l.map(row) : empty('Todavía no hay gastos', 'Registralos con el botón +.')}</div>`;
+  <h2 class="h">MOVIMIENTOS</h2>${l.length ? l.map(row) : empty('Todavía no hay gastos', 'Sacale una foto a un ticket o escribí el importe.')}</div>`;
 }
 
 // ---------- Administración ----------

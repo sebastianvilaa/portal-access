@@ -1,3 +1,4 @@
+import * as D from './dates.js';
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 export const raw = s => new Raw(s);
 export const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -57,23 +58,31 @@ export const ask = (title, text, yes) => new Promise(ok => {
 const photoField = (n, now) => html`<div class="photo" data-photo="${n}"><img alt="Foto elegida" hidden>${now ? html`<p class="dim">Ya tiene una foto. Si elegís otra, la reemplaza.</p>` : ''}<div class="row"><label class="btn ghost cam">${icon('cam')} Sacar foto<input class="vh" type="file" accept="image/*" capture="environment"></label><label class="btn ghost">${icon('image')} Galería<input class="vh" type="file" name="${n}" accept="image/*"></label></div></div>`;
 /** Formulario declarativo. fields: [nombre, etiqueta, tipo, opciones|obligatorio] */
 export function form(title, fields, values = {}, submit, extra = '') {
-  const d = sheet(title, html`<form class="form">${fields.map(([n, l, t = 'text', o]) => {
+  const campo = ([n, l, t = 'text', o]) => {
     const v = values[n] ?? '', id = 'f-' + n;
     if (t === 'check') return html`<label class="check"><input type="checkbox" name="${n}" ${v ? raw('checked') : ''}> ${l}</label>`;
     return html`${t === 'photo' ? html`<span class="lab-t">${l}</span>` : html`<label for="${id}">${l}</label>`}${t === 'select' ? html`<select id="${id}" name="${n}">${o.map(x => { const [k, s] = Array.isArray(x) ? x : [x, x]; return html`<option value="${k}" ${String(k) === String(v) ? raw('selected') : ''}>${s}</option>`; })}</select>`
       : t === 'area' ? html`<textarea id="${id}" name="${n}" rows="4" maxlength="4000">${v}</textarea>`
         : t === 'photo' ? photoField(n, values.photo_path) : html`<input id="${id}" name="${n}" type="${t}" value="${v}" ${t === 'number' ? raw('step="any" min="0" inputmode="decimal"') : ''} ${o === true ? raw('required') : ''}>`}`;
-  })}<p class="err" role="alert"></p><button class="btn">Guardar</button>${extra}</form>`);
+  };
+  // Lo que está después de la marca { mas: [...] } queda plegado; los nombres de la marca son los datos ya completados, que se ven sin abrir.
+  const at = fields.findIndex(x => x.mas), ver = at < 0 ? [] : fields[at].mas, first = at < 0 ? fields : fields.slice(0, at), rest = at < 0 ? [] : fields.slice(at + 1); fields = [...first, ...rest];
+  const d = sheet(title, html`<form class="form">${first.map(campo)}${rest.length ? html`<details class="campos"><summary>Más detalles<small></small></summary><div class="form">${rest.map(campo)}</div></details>` : ''}<p class="err" role="alert"></p><button class="btn">Guardar</button>${extra}</form>`);
   const f = $('form', d), chosen = {};
+  if (rest.length) {
+    const mas = $('.campos', f), di = () => { $('summary small', mas).textContent = ver.map(n => { const i = f.elements[n]; return !i.value ? '' : i.type === 'date' ? D.dayMonth(i.value).toLowerCase() : i.selectedOptions ? i.selectedOptions[0].text : i.value; }).filter(Boolean).join(' · '); };
+    f.addEventListener('input', di); f.addEventListener('invalid', e => { if (mas.contains(e.target)) mas.open = true; }, true); di(); // un dato obligatorio nunca queda escondido
+  }
   f.querySelectorAll('[data-photo]').forEach(box => {
     const img = $('img', box), put = file => { if (!file) return; chosen[box.dataset.photo] = file; URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(file); img.hidden = false; };
     box.onchange = e => put(e.target.files[0]); put(values[box.dataset.photo]);
   });
   f.onsubmit = async e => {
-    e.preventDefault(); const out = {}, b = $('button', f); b.disabled = true;
+    e.preventDefault(); const out = {}, b = $('button.btn:not([type])', f); b.disabled = true;
     for (const [n, , t] of fields) { const i = f.elements[n]; out[n] = t === 'check' ? i.checked : t === 'photo' ? chosen[n] || null : i.value.trim() === '' ? null : t === 'number' ? Number(i.value) : i.value.trim(); }
     try { await submit(out); closeSheet(); } catch (x) { $('.err', f).textContent = x.message || 'No se pudo guardar.'; } finally { b.disabled = false; }
   };
+  return f;
 }
 /** Reduce la foto antes de subirla. Volver a codificarla también quita la ubicación y demás metadatos. */
 export async function shrink(f, max = 1600) {

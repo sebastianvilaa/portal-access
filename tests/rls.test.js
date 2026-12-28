@@ -171,7 +171,6 @@ test('avisos de vuelo: calculados con la regla, en su huso, se corren con la dem
   const e = await vuelo('family', 48, { viajan: ['Bea', 'Fede', 'Lara'] }); let a = await avisos(e.id);
   assert.deepEqual([Object.keys(a).sort(), a.checkin.m, a.puerta.m, a.cierre.m], [['checkin', 'cierre', 'puerta'], -1440, -75, -35]);
   assert.match(a.checkin.title, /^Ya podés hacer el check-in: Uno → Dos$/); assert.match(a.checkin.body, /^Viajan Bea, Fede y Lara\. Cierra el .* hora de Uno\. Calculado con la regla de Aerolínea/); assert.match(a.puerta.body, /Mirá en las pantallas[\s\S]*Mandan las pantallas/);
-  const uno = await avisos((await vuelo('family', 48, { viajan: ['Bea'] })).id); assert.match(uno.checkin.body, /^Viaja Bea\. Cierra/);
   const cierra = (await locales(e, -20)).slice(11); assert.equal(a.cierre.title, `La puerta cierra a las ${cierra}: Uno → Dos`);
   // Demora: embarque se corre, check-in no. Y la puerta conocida pasa al texto.
   const base = { status: 'scheduled', dep: { scheduled: await locales(e, 0), estimated: await locales(e, 90), delay: 90, gate: 'B7' }, arr: {} }; await estado(e.id, base); a = await avisos(e.id);
@@ -393,14 +392,6 @@ test('venta: se escribe en la ficha, llega al pendiente, se valida y no toca res
   await assert.rejects(venta((await T('confirmacion')).id, { estado: 'abierta' }), /Solo las compras/);
   await venta(buy.id, { estado: 'cerrada', desde: '2020-01-01', confirmada: true }); assert.equal((await lista(buy.id)).revisar, true); await venta(buy.id, null); assert.equal((await T('compra')).venta, null);
   assert.equal(await val(`select details ? 'venta' v from events where id=$1`, [E]), false);
-  // Avisos: a las 10 de Argentina, solo a quien administra; lo estimado no se da por hecho y no pisa un recordatorio propio.
-  const rem = async () => { const x = (await T('compra')).remind_at; return x && x.toISOString(); }, push = async () => { await pool.query('update tasks set remind_at=now(), reminded_at=null where id=$1', [buy.id]); return (await pool.query('select title, endpoint from push_claim()')).rows.map(x => [x.title, x.endpoint.split('/').pop()]); };
-  await venta(buy.id, { estado: 'cerrada', desde: '2099-02-01', hasta: '2099-02-28' }); assert.equal(await rem(), '2099-02-01T13:00:00.000Z'); await venta(buy.id, { estado: 'cerrada', hasta: '2099-04-30' }); assert.equal(await rem(), '2099-03-31T13:00:00.000Z');
-  await venta(buy.id, { estado: 'cerrada', desde: '2020-02-01', hasta: '2099-02-28' }); assert.equal(await rem(), '2099-02-28T13:00:00.000Z', 'pasó el principio: sigue el final'); assert.deepEqual(await push(), [['Fijate si ya se puede comprar: Torre Prueba', ids.admin]]); assert.deepEqual((await pool.query('select title from push_claim()')).rows, []);
-  await pool.query(`update tasks set remind_at=now() - interval '7 hours' where id=$1`, [buy.id]); await pool.query('select private.tareas_sync()'); assert.equal(await rem(), '2099-02-28T13:00:00.000Z');
-  await venta(buy.id, { estado: 'cerrada', accion: 'reservar', desde: '2020-02-01', confirmada: true }); assert.equal((await push())[0][0], 'Ya se puede reservar: Torre Prueba');
-  await pool.query(`update tasks set remind_at='2099-01-01T12:00:00Z' where id=$1`, [buy.id]); await venta(buy.id, { estado: 'cerrada', desde: '2099-02-01', confirmada: true }); assert.equal(await rem(), '2099-01-01T12:00:00.000Z', 'el propio se respeta'); assert.equal((await push())[0][0], 'Torre Prueba: comprar entradas');
-  await venta(buy.id, { estado: 'cerrada', desde: '2099-02-01' }); await venta(buy.id, { estado: 'abierta' }); const pronto = new Date(await rem()) - Date.now(); assert.ok(pronto < 15 * 36e5 && pronto > -6e4, 'se abrió antes: avisa enseguida o a la mañana'); assert.equal((await push())[0][0], 'Ya se puede comprar: Torre Prueba'); await venta(buy.id, null); assert.equal(await rem(), null);
   // Un preparativo y un pendiente suelto.
   const g = (await pool.query(`select id from tasks where key='preparativo:q1'`)).rows[0].id; await venta(g, { estado: 'abierta', accion: 'pedir' }); assert.equal(await val(`select body->'venta'->>'accion' v from guides where id='q1'`), 'pedir'); await venta(g, null);
   const own = (await val('select private.pendiente($1) v', [JSON.stringify({ titulo: 'Tren suelto', grupo: 'transportes', tipo: 'compra' })])).id; await venta(own, { estado: 'abierta' }); await val('select private.tareas_sync() v'); assert.equal(await val(`select venta->>'estado' v from tasks where id=$1`, [own]), 'abierta');

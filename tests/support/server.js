@@ -3,7 +3,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 import { as, ids, pool } from './pg.js'; import { handle } from '../../supabase/functions/cuentas/manejar.js';
 export const keys = new Map(); // claves que recibió el alta de cuentas
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), PORT = +(process.env.PORT || 4173);
-const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png', webmanifest: 'application/manifest+json' };
+const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png', webmanifest: 'application/manifest+json', wasm: 'application/wasm' };
 export const blobs = new Map(); let ttl = 3600; export const setTtl = n => { ttl = n; };
 const who = r => { const t = (r.headers.authorization || '').replace('Bearer ', ''); const [u, exp] = t.split('|'); return Object.values(ids).includes(u) ? (+exp > Date.now() / 1000 ? u : 'expired') : null; };
 const session = u => ({ access_token: `${u}|${Math.floor(Date.now() / 1000) + ttl}`, refresh_token: 'r-' + u, expires_in: ttl, user: { id: u, email: 'family@example.test' } });
