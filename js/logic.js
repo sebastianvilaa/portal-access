@@ -41,7 +41,8 @@ export function convert(amount, from, to, rates) {
 }
 /** Cuánto vale un gasto en USD, ya descontado lo reintegrado. El débito real manda; lo convertido y lo estimado es aproximado.
  *  usd es null si falta el importe (falta: true) o la cotización de su moneda. */
-export function value(x, rates) {
+export function value(x, rates) { const v = worth(x, rates); return v.usd == null ? v : { ...v, usd: Math.round(v.usd * 100) / 100 }; } // al centavo: así lo que se ve en cada gasto suma justo el total
+function worth(x, rates) {
   const real = x.usd_charged != null, back = Number(x.refunded || 0), amount = Number(x.amount || 0);
   if (!real && x.amount == null) return { usd: null, falta: true };
   // Del débito se descuenta la misma proporción que se reintegró: no depende de la cotización de hoy.
@@ -59,6 +60,12 @@ export function sum(expenses, rates) {
     out.usd += v.usd; out.approx ||= v.approx;
   }
   out.usd = Math.round(out.usd * 100) / 100; return out;
+}
+/** Lo pagado y lo que falta de un grupo, en dólares enteros que suman justo el total que se muestra. Lo que no tiene importe se cuenta aparte, nunca como cero. */
+export function split(expenses, rates) {
+  const of = f => sum(expenses.filter(f), rates), all = of(() => true), paid = of(x => x.status === 'pagado'), left = of(x => x.status !== 'pagado'), total = Math.round(all.usd), p = left.usd ? Math.round(paid.usd) : total;
+  const part = (s, usd) => ({ usd, exact: s.usd, approx: s.approx, n: s.n, known: s.n - s.faltan.length - s.sinCotizacion.length, faltan: s.faltan.length, sinCotizacion: s.sinCotizacion.length });
+  return { all, total, paid: part(paid, p), left: part(left, total - p) };
 }
 export const feature = (me, settings, name) => me?.role === 'admin' || (me?.flags?.[name] ?? settings?.flags?.[name] ?? false);
 export const money = role => role === 'admin' || role === 'budget';

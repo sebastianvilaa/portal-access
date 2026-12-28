@@ -42,6 +42,12 @@ test('totales del presupuesto: conserva monedas, descuenta reintegros, excluye a
   assert.deepEqual([s.usd, s.approx, s.own, s.n, s.faltan.map(e => e.concept), s.sinCotizacion.map(e => e.concept)], [34, true, { EUR: 8, GBP: 8, CHF: 5, USD: 7 }, 5, ['d'], ['e']]);
   assert.deepEqual([L.sum([], r).usd, L.sum([x('b', 8, 'GBP', { usd_charged: 11 })], null).approx], [0, false]);
 });
+test('pagado y falta pagar de un grupo: enteros que suman el total, sin contar como cero lo que no tiene importe', () => {
+  const x = (concept, amount, status, o) => ({ concept, status, amount, currency: 'USD', ...o }), s = L.split([x('a', 10.5, 'pagado'), x('b', 20.4, 'pendiente'), x('c', 5.5, 'estimado'), x('d', null, 'estimado'), x('e', 900, 'pendiente', { alternative: true }), x('f', 5, 'pagado', { currency: 'CHF' })], {});
+  assert.deepEqual([s.total, s.paid.usd + s.left.usd, s.all.usd, s.paid.exact + s.left.exact], [36, 36, 36.4, 36.4]); assert.deepEqual([s.paid.n, s.paid.known, s.paid.sinCotizacion, s.left.n, s.left.known, s.left.faltan, s.left.approx], [2, 1, 1, 3, 2, 1, true]);
+  const r = { EUR: 0.937, GBP: 0.783 }, l = Array.from({ length: 40 }, (_, i) => x('g' + i, 3.33 + i, i % 3 ? 'pagado' : 'pendiente', { currency: i % 2 ? 'EUR' : 'GBP' })), y = L.split(l, r);
+  assert.equal(Math.round(l.reduce((a, e) => a + L.value(e, r).usd * 100, 0)), Math.round(y.all.usd * 100)); assert.equal(y.paid.usd + y.left.usd, y.total); assert.deepEqual([L.split([x('z', 7, 'pagado')], {}).left.n, L.split([x('z', 7, 'pagado')], {}).left.usd], [0, 0]);
+});
 test('funciones por persona', () => { assert.equal(L.feature({ role: 'family', flags: { x: false } }, { flags: { x: true } }, 'x'), false); assert.equal(L.feature({ role: 'family', flags: {} }, { flags: { x: true } }, 'x'), true); assert.equal(L.feature({ role: 'family' }, {}, 'x'), false); });
 test('las plantillas escapan todo', () => assert.equal(String(html`<b title="${'"x'}">${'<img onerror=1>'}</b>`), '<b title="&quot;x">&lt;img onerror=1&gt;</b>'));
 test('las copias sin importes no se ofrecen: queda solo el original', () => {
@@ -146,13 +152,13 @@ test('ticket: el total y no el subtotal, el IVA, lo entregado ni el vuelto', () 
     IVA 10%   2,73
     TOTAL   30,00 €
     Efectivo   50,00
-    Cambio   20,00`); assert.deepEqual(r, { importe: 30, seguro: true, moneda: 'EUR', fecha: '2040-03-05', nombre: 'Bar Los Cuatro', rubro: 'Comida' });
+    Cambio   20,00`); assert.deepEqual(r, { importe: 30, seguro: true, moneda: 'EUR', fecha: '2040-03-05', nombre: 'Bar Los Cuatro', rubro: 'Comidas' });
   assert.equal(lee('THE CROWN PUB\nFish & Chips   £14.50\nPint   £6.20\nAmount due   £20.70\nVisa   £20.70\nVAT 20%   £3.45').importe, 20.7);
 });
 test('ticket: moneda del lugar, fecha imposible y total dudoso', () => {
   assert.equal(lee('BERGBAHN\nTotal CHF   37.80\nTotal EUR   39.90', { local: 'CHF' }).moneda, 'CHF'); assert.equal(lee('KIOSK\nTotal   4.50').moneda, null); assert.equal(lee('KIOSK\n05/03/2019\nTotal   4.50').fecha, null);
   const r = lee('ALGO\nUna cosa   4,50\nOtra   9,00'); assert.deepEqual([r.importe, r.seguro], [9, false]); assert.deepEqual([lee('GRACIAS').importe, lee('GRACIAS').seguro], [null, false]);
-  assert.equal(monedaDe({ country_code: 'GB' }), 'GBP'); assert.equal(monedaDe({}), null); assert.equal(rubro('', 'taxi al hotel') != null, true); assert.equal(rubro('', 'zzz'), null);
+  assert.equal(monedaDe({ country_code: 'GB' }), 'GBP'); assert.equal(monedaDe({}), null); for (const [t, r] of [['taxi al hotel', 'Traslados'], ['Uber', 'Traslados'], ['Subte', 'Traslados'], ['Tren al aeropuerto', 'Traslados'], ['Tren a York', 'Transporte'], ['Vuelo', 'Transporte'], ['Cena', 'Comidas'], ['Excursión al castillo', 'Actividades']]) assert.equal(rubro('', t), r, t); assert.equal(rubro('', 'zzz'), null);
 });
 test('renglones de una foto torcida: cada importe queda con su texto', () => {
   const a = Math.tan(6 * Math.PI / 180), k = Math.cos(6 * Math.PI / 180), caja = (t, x, y, w) => ({ t, x, y: y + x * a, w, h: 20, ux: k, uy: Math.sin(6 * Math.PI / 180), fe: 0.95 });
