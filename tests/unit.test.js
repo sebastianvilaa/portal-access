@@ -110,3 +110,11 @@ test('puerta, cinta y andén: qué vale entre lo cargado a mano y lo informado, 
   const r = { XX: { nombre: 'A', checkin_h: 24, checkin_cierra_min: 60, mostrador_min: 45, puerta_min: 20, por_salida: { AAA: { mostrador_min: 75 } } } }, x = L.embarque(e, r), h = t => t.toISOString().slice(5, 16); assert.deepEqual([x.abre, x.fin, x.valijas, x.ir, x.cierra].map(h), ['03-01T12:00', '03-02T11:00', '03-02T10:45', '03-02T11:00', '03-02T11:40']);
   const y = L.embarque(e, r, { data: { status: 'scheduled', dep: { estimated: '2040-03-02T10:00' } } }); assert.deepEqual([h(y.cierra), h(y.fin), y.demora], ['03-02T12:40', '03-02T11:00', true]); assert.equal(L.embarque({ ...e, details: {} }, r), null);
 });
+test('venta: lo confirmado, lo estimado y lo que no se sabe, sin apurar lo que no se puede comprar', () => {
+  const s = (v, d = '2040-01-10') => { const x = L.sale(v, d); return x && [x.espera, x.texto, x.cuando]; }, c = (desde, hasta, x = {}) => ({ estado: 'cerrada', desde, hasta, ...x });
+  assert.equal(s(null), null); assert.equal(s({ estado: 'otra' }), null); assert.deepEqual(s({ estado: 'abierta', accion: 'reservar' }), [false, 'Ya se puede reservar', '']);
+  const dia = c('2040-03-27', undefined, { confirmada: true, accion: 'reservar' }); assert.deepEqual(s(dia), [true, 'Todavía no se puede reservar', 'Se habilita el 27 de marzo']); assert.deepEqual(s(dia, '2040-03-27'), [false, 'Ya se puede reservar', '']);
+  assert.deepEqual(s({ estado: 'cerrada' }), [true, 'Todavía no se puede comprar', 'Sin fecha anunciada']);
+  for (const [a, b, t] of [['2040-02-01', '2040-02-29', 'en febrero'], ['2040-03-01', '2040-04-30', 'entre marzo y abril'], ['2040-04-26', '2040-05-03', 'entre el 26 de abril y el 3 de mayo'], ['2040-05-02', '2040-05-09', 'entre el 2 y el 9 de mayo'], ['2040-05-02', undefined, 'cerca del 2 de mayo'], [undefined, '2040-04-30', 'antes del 30 de abril']]) { const x = L.sale(c(a, b), '2040-01-10'); assert.equal(x.cuando, 'Estimado: ' + t); assert.equal(x.estimada, true); }
+  assert.deepEqual(s(c('2040-03-01', '2040-03-31'), '2040-03-05'), [true, 'Todavía no se puede comprar', 'Se habilitaría en estos días']); assert.deepEqual(s(c('2040-03-01', '2040-03-31'), '2040-04-01'), [false, 'Ya se debería poder comprar', 'Falta comprobarlo']);
+});

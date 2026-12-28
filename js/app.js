@@ -303,7 +303,7 @@ const F = {
   dato(e, campo) {
     const c = L.CAMPOS[campo], x = V.visto(e, campo), mine = x?.visto?.user_id === me().user_id && x.visto, solo = e.scope === 'solo';
     const d = sheet(c.title, html`<form class="una"><label class="vh" for="dato">${c.name}</label><input id="dato" name="v" maxlength="6" placeholder="${c.eg}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><p class="err" role="alert"></p><button class="btn wide">${solo ? 'Guardar' : 'Avisar a todos'}</button></form><p class="dim">${e.title}.${x ? ` Ahora figura ${x.valor}. ${V.autoria(e, campo, x)}.` : ''}</p>${mine ? html`<button class="btn ghost" data-quitar>Quitar ${mine.valor}</button>` : ''}`), i = $('#dato', d), off = () => !navigator.onLine || document.body.classList.contains('off');
-    const said = t => toast(off() ? 'Guardado en el teléfono. Se avisa al recuperar la conexión.' : t); i.focus();
+    const said = t => toast(off() ? 'Guardado en el teléfono. Se avisa al recuperar la conexión.' : t); i.focus(); i.oninput = () => { $('.err', d).textContent = ''; };
     $('form', d).onsubmit = async ev => {
       ev.preventDefault(); const valor = L.clean(i.value); if (!/^[A-Z0-9][A-Z0-9 -]{0,5}$/.test(valor)) { $('.err', d).textContent = `Escribí ${c.what} como figura en la pantalla, por ejemplo ${c.eg}.`; return i.focus(); }
       closeSheet(); if (x?.valor === valor && x.visto) return toast(`Ya figuraba ${valor}.`);
