@@ -13,6 +13,7 @@ import * as fit from './fit.js';
 import { holdView } from './sitio.js';
 import * as volver from './volver.js';
 import * as auxilio from './imprevistos.js';
+import * as valija from './valija.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { choices } from './flow.js';
@@ -87,18 +88,18 @@ function tick(e) {
 }
 setInterval(() => tick(), 3e4);
 async function moreView(b, q) {
-  if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return auxilio.page(route().p[2], q);
+  if (b === 'paises') return V.countries(); if (b === 'frases') return V.phrases(); if (b === 'ayuda') return auxilio.page(route().p[2], q); if (b === 'valija') return valija.page(q);
   if (b === 'cambio') { loadRates().then(fx); return V.rates(rates); }
   if (b === 'misiones') return V.missions(); if (b === 'pintas') return V.pints(); if (b === 'bitacora') return V.journal();
   if (b === 'presupuesto') { rates ||= (await kv.get('fx'))?.v; const had = rates, late = loadRates(); await Promise.race([late, new Promise(r => setTimeout(r, had ? 400 : 1500))]); const shown = rates; late.then(r => { if (r?.date !== shown?.date && route().p[1] === 'presupuesto') paint(); }); return V.budget(q, rates); }
-  if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
+  if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel(), valija.falta()); }
   if (!b || b === 'offline') { const late = store.learnSizes().catch(() => false); let on = true; await Promise.race([late, new Promise(r => setTimeout(r, 800))]).then(() => { on = false; }); late.then(v => { if (v && !on && route().p.join() === (b ? 'mas,offline' : 'mas')) paint(); }); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
   if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null), await db.rpc('sincro_estado', {}).catch(() => null), noche.acceso());
   if (b === 'escena') return stagePage(route().p[2]);
   offline = await store.offlineState();
-  return V.more(offline.have < offline.total ? `Faltan ${V.left(offline)}` : `Todo descargado · ${V.size(offline.bytes, offline.approx)}`, rates ||= (await kv.get('fx'))?.v);
+  return V.more(offline.have < offline.total ? `Faltan ${V.left(offline)}` : `Todo descargado · ${V.size(offline.bytes, offline.approx)}`, rates ||= (await kv.get('fx'))?.v, valija.estado());
 }
 let stage = null, show1 = null;
 async function stagePage(id) { if (me()?.role !== 'admin') return V.stagePage(); stage ||= await import('./stage.js'); show1 = await stage.load(id).catch(() => null); return V.stagePage(show1, show1 && stage.intro(show1)); }
@@ -419,6 +420,7 @@ async function slides() {
 // ---------- Acciones ----------
 const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
+  ...valija.acciones(quick),
   back: () => volver.back(S), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   photo: async b => { (await viewer()).open(b.t, b.id, +b.n, V.admin(), () => render(true)); },
   'add-photos': async b => { const l = await pick('image/*', true); if (!l.length) return; await (await viewer()).add(b.t, b.id, l); render(true); },
@@ -502,6 +504,7 @@ document.addEventListener('click', async e => {
   try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); } finally { running.delete(tap); }
 });
 function searchDocs() { const l = $('#doc-list'); l.style.minHeight = Math.min(l.offsetHeight, innerHeight) + 'px'; l.innerHTML = String(html`${V.docList({ ...l.dataset, texto: $('#doc-q').value })}`); }
+document.addEventListener('submit', e => { if (!e.target.matches('.sumar')) return; e.preventDefault(); A['valija-sumar']({ ...e.target.dataset, texto: $('#cosa').value }).catch(x => toast(x.message || 'Algo falló.')); });
 document.addEventListener('input', e => { if (e.target.id === 'doc-q') searchDocs(); else if (e.target.closest('.conv')) fx(); });
 document.addEventListener('toggle', e => { if (e.target.matches?.('.rubro')) V.abierto(e.target); if (e.target.matches?.('.city-docs') && !$('#doc-q').value && !$('#doc-list').dataset.tipo) sessionStorage.setItem('docs', JSON.stringify([...document.querySelectorAll('.city-docs[open]')].map(d => d.dataset.c))); }, true);
 document.addEventListener('change', async e => {
