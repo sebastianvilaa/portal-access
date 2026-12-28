@@ -110,6 +110,21 @@ test('puerta, cinta y andén: qué vale entre lo cargado a mano y lo informado, 
   const r = { XX: { nombre: 'A', checkin_h: 24, checkin_cierra_min: 60, mostrador_min: 45, puerta_min: 20, por_salida: { AAA: { mostrador_min: 75 } } } }, x = L.embarque(e, r), h = t => t.toISOString().slice(5, 16); assert.deepEqual([x.abre, x.fin, x.valijas, x.ir, x.cierra].map(h), ['03-01T12:00', '03-02T11:00', '03-02T10:45', '03-02T11:00', '03-02T11:40']);
   const y = L.embarque(e, r, { data: { status: 'scheduled', dep: { estimated: '2040-03-02T10:00' } } }); assert.deepEqual([h(y.cierra), h(y.fin), y.demora], ['03-02T12:40', '03-02T11:00', true]); assert.equal(L.embarque({ ...e, details: {} }, r), null);
 });
+test('volver: cada pantalla sabe desde qué sección se entró', async () => {
+  const N = await import('../js/volver.js'), S = { events: [{ id: 'e1', city_id: 'uno' }], lodgings: [{ id: 'l1', city_id: 'uno' }], guides: [{ id: 'g1', body: { ciudad: 'uno' } }] };
+  /** Recorre pantallas como lo haría una persona y devuelve el camino final. */
+  const walk = (...l) => { let c = null, i = 0; for (const h of l) { const how = N.step(c, h).how; c = { h, i: how === 'push' && c ? ++i : i, up: N.path(c, h, S) }; } return c.up.map(x => x.h); };
+  assert.deepEqual(walk('#/mas', '#/mas/frases'), ['#/mas']);
+  assert.deepEqual(walk('#/docs', '#/doc/a', '#/doc/b', '#/doc/c'), ['#/docs']);
+  assert.deepEqual(walk('#/mas', '#/mas/presupuesto', '#/mas/presupuesto?tramo=solo', '#/mas/presupuesto'), ['#/mas']);
+  assert.deepEqual(walk('#/viaje', '#/ciudad/uno', '#/dia/uno/1', '#/dia/uno/2', '#/evento/e1'), ['#/viaje', '#/ciudad/uno', '#/dia/uno/2']);
+  assert.deepEqual(walk('#/viaje', '#/ciudad/uno', '#/evento/e1', '#/dia/uno/1', '#/evento/e1'), ['#/viaje', '#/ciudad/uno']); // sin vueltas en círculo
+  assert.deepEqual(walk('#/inicio', '#/evento/e1', '#/doc/a'), ['#/inicio', '#/evento/e1']); assert.deepEqual(walk('#/inicio', '#/pendientes', '#/pendientes?tipo=pago', '#/mas/presupuesto'), ['#/inicio', '#/pendientes?tipo=pago']);
+  assert.deepEqual(walk('#/mas', '#/mas/frases', '#/docs', '#/doc/a'), ['#/docs']);
+  const direct = h => N.above(h, S).map(x => x.h);
+  assert.deepEqual(direct('#/evento/e1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/idea/g1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/evento/borrado'), ['#/viaje']); assert.deepEqual(direct('#/doc/a'), ['#/docs']); assert.deepEqual(direct('#/mas/escena/x'), ['#/mas', '#/mas/admin']); assert.deepEqual(direct('#/mas'), []); assert.deepEqual(direct('#/pendientes'), ['#/inicio']);
+  assert.deepEqual(N.step({ h: '#/evento/e1', i: 2, up: [{ h: '#/viaje', i: 0 }, { h: '#/ciudad/uno', i: 1 }] }, '#/viaje'), { how: 'go', by: -2 });
+});
 test('venta: lo confirmado, lo estimado y lo que no se sabe, sin apurar lo que no se puede comprar', () => {
   const s = (v, d = '2040-01-10') => { const x = L.sale(v, d); return x && [x.espera, x.texto, x.cuando]; }, c = (desde, hasta, x = {}) => ({ estado: 'cerrada', desde, hasta, ...x });
   assert.equal(s(null), null); assert.equal(s({ estado: 'otra' }), null); assert.deepEqual(s({ estado: 'abierta', accion: 'reservar' }), [false, 'Ya se puede reservar', '']);
