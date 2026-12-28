@@ -1,5 +1,5 @@
 import { test } from 'node:test'; import assert from 'node:assert/strict';
-import * as D from '../js/dates.js'; import * as L from '../js/logic.js'; import { html } from '../js/ui.js';
+import * as D from '../js/dates.js'; import * as L from '../js/logic.js'; import { html } from '../js/ui.js'; import { importe, entender, monedaDe, rubro } from '../js/ticket.js'; import { filas } from '../js/lector.js';
 const cities = [{ id: 'a', tz: 'Europe/London', arrives: '2040-03-02', departs: '2040-03-05' }, { id: 'b', tz: 'Europe/Madrid', arrives: '2040-03-05', departs: '2040-03-08' }], set = { start: '2040-03-01' };
 test('hora local a instante, con horario de verano', () => {
   assert.equal(D.instant('2040-01-10', '12:00', 'Europe/London').toISOString(), '2040-01-10T12:00:00.000Z');
@@ -132,4 +132,29 @@ test('venta: lo confirmado, lo estimado y lo que no se sabe, sin apurar lo que n
   assert.deepEqual(s({ estado: 'cerrada' }), [true, 'Todavía no se puede comprar', 'Sin fecha anunciada']);
   for (const [a, b, t] of [['2040-02-01', '2040-02-29', 'en febrero'], ['2040-03-01', '2040-04-30', 'entre marzo y abril'], ['2040-04-26', '2040-05-03', 'entre el 26 de abril y el 3 de mayo'], ['2040-05-02', '2040-05-09', 'entre el 2 y el 9 de mayo'], ['2040-05-02', undefined, 'cerca del 2 de mayo'], [undefined, '2040-04-30', 'antes del 30 de abril']]) { const x = L.sale(c(a, b), '2040-01-10'); assert.equal(x.cuando, 'Estimado: ' + t); assert.equal(x.estimada, true); }
   assert.deepEqual(s(c('2040-03-01', '2040-03-31'), '2040-03-05'), [true, 'Todavía no se puede comprar', 'Se habilitaría en estos días']); assert.deepEqual(s(c('2040-03-01', '2040-03-31'), '2040-04-01'), [false, 'Ya se debería poder comprar', 'Falta comprobarlo']);
+});
+test('importe escrito de cualquier manera; lo que no se entiende es null, nunca 0', () => {
+  for (const [t, n] of [['12,50', 12.5], ['12.50', 12.5], ['1.234,50', 1234.5], ['1,234.50', 1234.5], ["1'234.50", 1234.5], ['1.500', 1500], ['12', 12], ['€ 7,9', 7.9], ['', null], ['0', null], ['doce', null], ['1,2,3', null]]) assert.equal(importe(t), n, t);
+});
+const ticket = t => t.trim().split('\n').map(x => ({ t: x.trim().replace(/ {3,}/g, '  '), alto: 20, fe: 0.98 })), lee = (t, o) => entender(ticket(t), { hoy: '2040-03-06', ...o });
+test('ticket: el total y no el subtotal, el IVA, lo entregado ni el vuelto', () => {
+  const r = lee(`BAR LOS CUATRO
+    Mesa 4   05/03/2040 21:10
+    Tapas variadas   18,00
+    Cañas   12,00
+    Subtotal   27,27
+    IVA 10%   2,73
+    TOTAL   30,00 €
+    Efectivo   50,00
+    Cambio   20,00`); assert.deepEqual(r, { importe: 30, seguro: true, moneda: 'EUR', fecha: '2040-03-05', nombre: 'Bar Los Cuatro', rubro: 'Comida' });
+  assert.equal(lee('THE CROWN PUB\nFish & Chips   £14.50\nPint   £6.20\nAmount due   £20.70\nVisa   £20.70\nVAT 20%   £3.45').importe, 20.7);
+});
+test('ticket: moneda del lugar, fecha imposible y total dudoso', () => {
+  assert.equal(lee('BERGBAHN\nTotal CHF   37.80\nTotal EUR   39.90', { local: 'CHF' }).moneda, 'CHF'); assert.equal(lee('KIOSK\nTotal   4.50').moneda, null); assert.equal(lee('KIOSK\n05/03/2019\nTotal   4.50').fecha, null);
+  const r = lee('ALGO\nUna cosa   4,50\nOtra   9,00'); assert.deepEqual([r.importe, r.seguro], [9, false]); assert.deepEqual([lee('GRACIAS').importe, lee('GRACIAS').seguro], [null, false]);
+  assert.equal(monedaDe({ country_code: 'GB' }), 'GBP'); assert.equal(monedaDe({}), null); assert.equal(rubro('', 'taxi al hotel') != null, true); assert.equal(rubro('', 'zzz'), null);
+});
+test('renglones de una foto torcida: cada importe queda con su texto', () => {
+  const a = Math.tan(6 * Math.PI / 180), k = Math.cos(6 * Math.PI / 180), caja = (t, x, y, w) => ({ t, x, y: y + x * a, w, h: 20, ux: k, uy: Math.sin(6 * Math.PI / 180), fe: 0.95 });
+  assert.deepEqual(filas([caja('Café', 60, 100, 60), caja('2,10', 420, 100, 50), caja('Torta', 65, 130, 70), caja('4,30', 420, 130, 50), caja('TOTAL', 65, 160, 70), caja('6,40', 420, 160, 50)]).map(f => f.t), ['Café  2,10', 'Torta  4,30', 'TOTAL  6,40']);
 });
