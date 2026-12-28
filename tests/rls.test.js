@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { as, ids, pool } from './support/pg.js';
 after(() => pool.end());
 const tables = ['members', 'settings', 'cities', 'lodgings', 'events', 'guides', 'documents', 'expenses', 'budgets', 'places',
-  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status', 'pagos'];
+  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status', 'pagos', 'vistos'];
 const count = async (u, t, w = 'true') => Number((await as(u, `select count(*) n from ${t} where ${w}`)).rows[0].n);
 const denied = p => assert.rejects(p, e => ['42501'].includes(e.code));
 
@@ -160,6 +160,61 @@ test('estado de vuelos: consulta solo cuando toca, respeta el tope y avisa cambi
   await pool.query(`update flight_status set scope='solo'`); assert.deepEqual([await count(ids.family, 'flight_status'), await count(ids.budget, 'flight_status'), await count(ids.admin, 'flight_status')], [0, 0, 1]);
   await denied(as(null, 'select * from flight_status'));
   for (const q of [`update flight_status set source='x'`, 'delete from flight_status', `insert into flight_status(event_id,scope,data,source) values('${V}','family','{}','x')`]) await denied(as(ids.admin, q));
+});
+const REGLAS = { XX: { nombre: 'Aerolínea', checkin_h: 24, checkin_cierra_min: 60, puerta_min: 20, por_salida: { AAA: { ir_min: 55 } } }, YY: { nombre: 'Otra', checkin_h: 1440, checkin_cierra_min: 120, puerta_min: 20 } };
+const vuelo = async (scope, horas, x = {}) => (await pool.query(`insert into events(scope,city_id,kind,title,status,day,starts,tz,end_day,ends,end_tz,details) select $1,$2,'vuelo','Uno → Dos','confirmado',(t at time zone 'Asia/Tokyo')::date,to_char(t at time zone 'Asia/Tokyo','HH24:MI'),'Asia/Tokyo',((t+interval '2 hours') at time zone 'Europe/London')::date,to_char((t+interval '2 hours') at time zone 'Europe/London','HH24:MI'),'Europe/London',$4 from (select date_trunc('minute',now())+$3*interval '1 hour' t) z returning id,day,starts`, [scope, scope === 'solo' ? 'tres' : 'uno', horas, { servicio: 'XX 12', desde: 'Uno (AAA)', hasta: 'Dos (BBB)', ...x }])).rows[0];
+const avisos = async id => Object.fromEntries((await pool.query(`select split_part(clave,':',1) k, round(extract(epoch from fires_at - (e.day+e.starts::time) at time zone e.tz)/60)::int m, r.title, r.body, r.scope, r.sent_at from reminders r join events e on e.id=r.event_id where r.event_id=$1 and clave is not null`, [id])).rows.map(r => [r.k, r]));
+const estado = async (id, d) => (await pool.query('select flight_save($1,$2,$3,$4) v', [await secret(), id, d, 'Fuente'])).rows[0].v;
+const locales = async (e, min) => (await pool.query(`select to_char(($1::date+$2::time)+$3*interval '1 minute','YYYY-MM-DD"T"HH24:MI') v`, [e.day, e.starts, min])).rows[0].v;
+test('avisos de vuelo: calculados con la regla, en su huso, se corren con la demora y se quitan si no va', async () => {
+  await pool.query(`update settings set data = data || $1`, [{ aerolineas: REGLAS }]);
+  const e = await vuelo('family', 48, { viajan: ['Bea', 'Fede', 'Lara'] }); let a = await avisos(e.id);
+  assert.deepEqual([Object.keys(a).sort(), a.checkin.m, a.puerta.m, a.cierre.m], [['checkin', 'cierre', 'puerta'], -1440, -75, -35]);
+  assert.match(a.checkin.title, /^Ya podés hacer el check-in: Uno → Dos$/); assert.match(a.checkin.body, /^Viajan Bea, Fede y Lara\. Cierra el .* hora de Uno\. Calculado con la regla de Aerolínea/); assert.match(a.puerta.body, /Mirá en las pantallas[\s\S]*Mandan las pantallas/);
+  const cierra = (await locales(e, -20)).slice(11); assert.equal(a.cierre.title, `La puerta cierra a las ${cierra}: Uno → Dos`);
+  // Demora: embarque se corre, check-in no. Y la puerta conocida pasa al texto.
+  const base = { status: 'scheduled', dep: { scheduled: await locales(e, 0), estimated: await locales(e, 90), delay: 90, gate: 'B7' }, arr: {} }; await estado(e.id, base); a = await avisos(e.id);
+  assert.deepEqual([a.checkin.m, a.puerta.m, a.cierre.m], [-1440, 15, 55]); assert.match(a.puerta.title, /^Hora de ir a la puerta B7: /); assert.match(a.puerta.body, /y la demora informada/);
+  // Enviado y después demorado: se vuelve a programar solo si se corre media hora o más.
+  await pool.query(`update reminders set sent_at=now() where event_id=$1 and clave is not null`, [e.id]); await estado(e.id, { ...base, dep: { ...base.dep, estimated: await locales(e, 100) } }); assert.ok((await avisos(e.id)).puerta.sent_at);
+  await estado(e.id, { ...base, dep: { ...base.dep, estimated: await locales(e, 130) } }); a = await avisos(e.id); assert.deepEqual([a.puerta.sent_at, a.puerta.m, !!a.checkin.sent_at], [null, 55, true]);
+  await estado(e.id, { ...base, status: 'cancelled' }); assert.deepEqual(Object.keys(await avisos(e.id)), ['checkin']); // queda solo lo ya enviado
+  // Cambio de día, baja y regla rota: nunca traba el guardado.
+  const f = await vuelo('solo', 72, { servicio: 'YY1' }); a = await avisos(f.id); assert.deepEqual([Object.keys(a).sort(), Math.abs(a.checkin.m + 72 * 60) < 3, a.checkin24.m, a.checkin.scope], [['checkin', 'checkin24', 'cierre', 'puerta'], true, -1440, 'solo']);
+  assert.equal(await count(ids.family, 'reminders', `event_id='${f.id}'`), 0); assert.equal(await count(ids.admin, 'reminders', `event_id='${f.id}'`), 4);
+  await pool.query(`update events set day=day+1 where id=$1`, [f.id]); assert.equal((await avisos(f.id)).puerta.m, -60);
+  await pool.query(`update settings set data = jsonb_set(data,'{aerolineas,YY,puerta_min}','"x"')`); await pool.query(`update events set title='Otro nombre' where id=$1`, [f.id]); await pool.query(`update settings set data = data || $1`, [{ aerolineas: REGLAS }]); assert.match((await avisos(f.id)).cierre.title, /Otro nombre$/);
+  await pool.query(`update events set status='cancelado' where id=$1`, [f.id]); assert.deepEqual(await avisos(f.id), {});
+  const sin = await vuelo('family', 48, { servicio: 'ZZ9' }); assert.deepEqual(await avisos(sin.id), {});
+  await pool.query('delete from events where id = any($1)', [[e.id, f.id, sin.id]]);
+});
+test('puerta, cinta y andén a mano: avisa a los demás, vale lo más nuevo y lo individual no sale', async () => {
+  const e = await vuelo('family', 2), solo = await vuelo('solo', 2), nuevo = async (u, id, campo, valor, x = {}) => { const c = ['event_id', 'campo', 'valor', ...Object.keys(x)]; return as(u, `insert into vistos(${c}) values(${c.map((_, i) => '$' + (i + 1))})`, [id, campo, valor, ...Object.values(x)], { keep: true }); };
+  const ult = async id => (await pool.query(`select title, body from reminders where event_id=$1 and by_user is not null order by created_at desc, ctid desc limit 1`, [id])).rows[0], n = async id => count(ids.admin, 'reminders', `event_id='${id}' and by_user is not null`), vale = async (id, c) => (await pool.query('select valor from private.dato($1,$2)', [id, c])).rows[0].valor;
+  const antes = (await pool.query('delete from push_subscriptions returning *')).rows; await pool.query(`update reminders set sent_at=now() where fires_at<=now()`); await pool.query(`insert into push_subscriptions values('https://push.test/b',$1,'k','a'),('https://push.test/f',$2,'k','a'),('https://push.test/a',$3,'k','a')`, [ids.budget, ids.family, ids.admin]);
+  const sale = async () => (await pool.query(`select * from push_claim_event() order by endpoint`)).rows;
+  // Los avisos calculados que ya tocan salen con su ficha; push_claim no los repite.
+  await sale(); await nuevo(ids.family, e.id, 'puerta', ' b24 '); assert.equal((await ult(e.id)).title, 'Fede cargó la puerta de embarque: B24'); assert.equal((await pool.query('select 1 from push_claim()')).rowCount, 0);
+  const out = await sale(); assert.deepEqual(out.map(r => [r.endpoint.at(-1), r.url, r.ttl]), [['a', `./#/evento/${e.id}`, 3600], ['b', `./#/evento/${e.id}`, 3600]]); assert.match(out[0].body, /^Uno → Dos\. Confirmalo/); assert.equal((await sale()).length, 0);
+  await nuevo(ids.budget, e.id, 'puerta', 'B24'); assert.equal(await n(e.id), 1); // confirmar lo mismo no repite el aviso
+  await nuevo(ids.budget, e.id, 'puerta', 'B26'); assert.equal((await ult(e.id)).title, 'Bea cambió la puerta de embarque: B26 (antes, B24)'); assert.match((await avisos(e.id)).cierre.title, /^La puerta B26 cierra/);
+  // Sin conexión: se avisa con su hora; si ya hay algo más nuevo, no molesta.
+  await nuevo(ids.family, e.id, 'puerta', 'A1', { seen_at: new Date(Date.now() - 18e5).toISOString() }); assert.deepEqual([await vale(e.id, 'puerta'), await n(e.id)], ['B26', 2]);
+  await nuevo(ids.family, e.id, 'cinta', '7', { seen_at: new Date(Date.now() - 18e5).toISOString() }); assert.match((await ult(e.id)).body, /Lo anotó a las \d\d:\d\d, sin conexión/);
+  // El servicio: igual no repite; recién aparecido y distinto no pisa; si después cambia, vale el cambio.
+  const base = { status: 'scheduled', dep: { scheduled: await locales(e, 0) }, arr: {} }, puerta = g => estado(e.id, { ...base, dep: { ...base.dep, gate: g } });
+  assert.equal(await puerta('B20'), 'Puerta B20, pero Bea cargó B26'); assert.equal(await vale(e.id, 'puerta'), 'B26'); assert.equal(await puerta('B26'), null); assert.equal(await vale(e.id, 'puerta'), 'B26');
+  assert.equal(await puerta('C5'), 'Puerta C5 (antes, B26)'); assert.equal(await vale(e.id, 'puerta'), 'C5'); assert.equal(await puerta('C5'), null);
+  await nuevo(ids.family, e.id, 'puerta', 'C9'); assert.equal(await vale(e.id, 'puerta'), 'C9'); assert.equal((await ult(e.id)).title, 'Fede cambió la puerta de embarque: C9 (antes, C5)');
+  assert.equal((await as(ids.budget, `delete from vistos where valor='C9'`, [], { keep: true })).rowCount, 0); await as(ids.family, `delete from vistos where valor='C9'`, [], { keep: true }); assert.equal((await ult(e.id)).title, 'Fede quitó la puerta de embarque: no era C9. Figura C5');
+  // Una carga vieja no tapa un dato que el servicio empieza a informar bastante después.
+  await pool.query(`update vistos set seen_at=now()-interval '2 hours' where event_id=$1 and campo='cinta'`, [e.id]); assert.equal(await estado(e.id, { ...base, dep: { ...base.dep, gate: 'C5' }, arr: { belt: '3' } }), 'Cinta 3 (antes, 7)'); assert.equal(await vale(e.id, 'cinta'), '3');
+  // Permisos.
+  await sale(); await nuevo(ids.admin, solo.id, 'puerta', 'D1'); assert.deepEqual((await sale()).map(r => r.endpoint.at(-1)), []); assert.deepEqual([await count(ids.family, 'vistos', `event_id='${solo.id}'`), await count(ids.budget, 'vistos', `event_id='${solo.id}'`), await count(ids.admin, 'vistos', `event_id='${solo.id}'`)], [0, 0, 1]); assert.equal(await count(ids.family, 'reminders', `event_id='${solo.id}'`), 0);
+  for (const u of [ids.family, ids.budget, ids.outsider, ids.later]) await denied(nuevo(u, solo.id, 'puerta', 'X1')); for (const u of [ids.outsider, ids.later, null]) await denied(nuevo(u, e.id, 'puerta', 'X1')); await denied(nuevo(ids.family, e.id, 'puerta', 'X1', { user_id: ids.budget })); await denied(as(ids.family, `update vistos set valor='Z'`)); await denied(as(ids.admin, 'select * from push_claim_event()'));
+  for (const [c, v] of [['anden', '4'], ['puerta', 'demasiado'], ['puerta', '<b>'], ['otra', '1']]) await assert.rejects(nuevo(ids.family, e.id, c, v)); const lejos = await vuelo('family', 100); await assert.rejects(nuevo(ids.family, lejos.id, 'puerta', 'B1'), /desde el día anterior/);
+  await pool.query(`update events set scope='solo' where id=$1`, [e.id]); assert.equal(await count(ids.family, 'vistos'), 0);
+  await pool.query('delete from events where id = any($1)', [[e.id, solo.id, lejos.id]]); assert.equal(await count(ids.admin, 'vistos'), 0); await pool.query('delete from push_subscriptions'); for (const x of antes) await pool.query('insert into push_subscriptions values($1,$2,$3,$4,$5)', [x.endpoint, x.user_id, x.p256dh, x.auth, x.created_at]); await pool.query(`update settings set data = data - 'aerolineas'`);
 });
 test('carga de contenido: solo desde la base o el administrador, con vista previa, todo o nada', async () => {
   const run = async (a, ops) => (await pool.query('select private.cargar($1,$2) v', [JSON.stringify(ops), a === 'simular'])).rows[0].v;
