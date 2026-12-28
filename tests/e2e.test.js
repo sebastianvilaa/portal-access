@@ -566,7 +566,7 @@ test('red colgada: el pedido se corta y el cambio queda guardado en el teléfono
 test('notificaciones: si la base perdió la suscripción del teléfono, se repone sola; si se desactivaron, no', async () => {
   await pool.query(`update settings set data = data || '{"vapid":"QUJD","flags":{"explorar":true,"mapa":true,"juegos":true,"bitacora":true,"herramientas":true,"presupuesto":true,"push":true}}'`); await pool.query('delete from push_subscriptions');
   const p = await open('family'), n = async () => (await pool.query('select count(*)::int n from push_subscriptions')).rows[0].n; await p.waitForSelector('.count');
-  await p.addInitScript(() => { Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); PushManager.prototype.getSubscription = async () => ({ endpoint: 'https://push.test/mio', toJSON: () => ({ endpoint: 'https://push.test/mio', keys: { p256dh: 'k', auth: 'a' } }), unsubscribe: async () => true }); });
+  await p.addInitScript(() => { Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); PushManager.prototype.getSubscription = async () => ({ endpoint: 'https://push.test/mio', toJSON: () => ({ endpoint: 'https://push.test/mio', keys: { p256dh: 'k', auth: 'a' } }), unsubscribe: async () => true }); PushManager.prototype.subscribe = PushManager.prototype.getSubscription; });
   await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector('.count'); await p.waitForTimeout(800); assert.equal(await n(), 1);
   await go(p, '#/mas/avisos'); await p.click('[data-act=push-off]'); await p.waitForTimeout(500); assert.equal(await n(), 0); await p.reload(); await p.waitForSelector('#main .pad'); await p.waitForTimeout(800); assert.equal(await n(), 0);
   await pool.query(`update settings set data = data - 'vapid'`); await pool.query(`update settings set data = jsonb_set(data, '{flags}', (data->'flags') - 'push')`); await p.context().close();
@@ -783,6 +783,23 @@ test('aviso de prueba: renueva la suscripción, y dice si llegó al teléfono', 
   await p.click('[data-act=prueba-local]'); for (let i = 0; i < 120 && !/Prueba de este/.test(await p.context().serviceWorkers()[0].evaluate(() => self.vistos[0])); i++) await p.waitForTimeout(100); assert.match(await p.context().serviceWorkers()[0].evaluate(() => self.vistos[0]), /Prueba de este teléfono/);
   await p.click('[data-act=noche-prueba]'); await p.waitForFunction(() => /en camino/.test(document.querySelector('#prueba-estado')?.innerText)); assert.equal((await pool.query(`select 1 from push_subscriptions where endpoint = 'https://t/prueba-1'`)).rowCount, 1, 'si la anterior llegó, no se renueva');
   await pool.query(`delete from push_subscriptions where endpoint like '%prueba-%'`); await pool.query(`update settings set data = data - 'vapid'`); assert.deepEqual(p.errs, []); await p.context().close();
+});
+test('notificaciones: si dejaron de llegar, el teléfono se conecta de nuevo solo y retira la conexión vieja', async () => {
+  await pool.query(`update settings set data = jsonb_set(data || '{"vapid":"QUJD"}', '{flags,push}', 'true')`); await pool.query('delete from push_subscriptions');
+  const p = await open('family'), fin = async () => (await pool.query('select endpoint from push_subscriptions')).rows.map(x => x.endpoint.split('-').at(-1)); await p.waitForSelector('.count');
+  await p.addInitScript(() => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); const k = () => +(localStorage.getItem('falsa') || 1), una = () => ({ endpoint: `https://t/mia-${k()}`, toJSON: () => ({ endpoint: `https://t/mia-${k()}`, keys: { p256dh: 'k', auth: 'k' } }), unsubscribe: async () => true });
+    PushManager.prototype.getSubscription = async () => una(); PushManager.prototype.subscribe = async () => { localStorage.setItem('falsa', k() + 1); return una(); };
+  });
+  await p.evaluate(() => navigator.serviceWorker.ready); const abrir = async () => { await p.reload(); await p.waitForSelector('.count'); await p.waitForTimeout(800); return fin(); }, set = f => p.evaluate(f);
+  assert.deepEqual(await abrir(), ['2'], 'la primera vez con esta versión se renueva'); assert.deepEqual(await abrir(), ['2'], 'si anda, no se toca');
+  await pool.query(`insert into reminders(id,scope,title,fires_at,sent_at) values('30000000-0000-4000-8000-0000000000aa','family','Aviso perdido','2040-01-01T14:50:00Z','2040-01-01T14:50:00Z')`);
+  await set(() => { const x = JSON.parse(localStorage.prefs); x.pushAt = +new Date('2040-01-01T14:00:00Z'); localStorage.prefs = JSON.stringify(x); }); await set(async () => (await caches.open('avisos')).put('ultimo', Response.json({ at: +new Date('2040-01-01T14:50:02Z') })));
+  assert.deepEqual(await abrir(), ['2'], 'el aviso llegó'); await set(async () => (await caches.open('avisos')).put('ultimo', Response.json({ at: +new Date('2040-01-01T13:00:00Z') })));
+  assert.deepEqual(await abrir(), ['3'], 'el aviso no llegó'); assert.deepEqual(await abrir(), ['3'], 'una sola vez por aviso perdido');
+  await set(() => { const x = JSON.parse(localStorage.prefs); x.pushAt -= 4 * 864e5; localStorage.prefs = JSON.stringify(x); }); await pool.query(`delete from reminders where title='Aviso perdido'`); assert.deepEqual(await abrir(), ['4'], 'a los tres días se renueva');
+  await set(() => localStorage.setItem('falsa', 9)); assert.deepEqual(await abrir(), ['9'], 'si el teléfono la cambió, la vieja se retira');
+  await pool.query('delete from push_subscriptions'); await pool.query(`update settings set data = (data - 'vapid') #- '{flags,push}'`); assert.deepEqual(p.errs, []); await p.context().close();
 });
 test('algo salió mal: del vuelo a los pasos y los teléfonos, sin conexión y sin nada del tramo individual', async () => {
   const V = '20000000-0000-4000-8000-000000000001', p = await open('family', '2040-03-02T14:00:00Z', { reducedMotion: 'reduce' }); await p.waitForSelector('#main .pad'); await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector('#main .pad'); await p.context().setOffline(true); await p.reload(); await p.waitForFunction(() => document.body.classList.contains('off') && document.querySelector('#main .pad'));

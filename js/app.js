@@ -263,18 +263,28 @@ async function subscribe() {
   const k = Uint8Array.from(atob(settings().vapid.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   return (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k });
 }
-const register = x => { const s = x.toJSON(); return db.insert('push_subscriptions', { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }); };
-/** El teléfono puede renovar o perder la suscripción sin avisar. Una vez por apertura se confirma que la base tenga la vigente. */
-let kept = false;
-async function keepPush() {
-  const on = prefs.get().push; if (kept || on === false || !V.has('push') || !settings().vapid || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'granted') return; kept = true;
-  try { const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() || (on && await subscribe()); if (s) { await register(s); if (!on) prefs.set({ push: true }); } } catch (e) { kept = false; throw e; }
+/** Guarda la suscripción de este teléfono y retira la que tenía antes, que quedaría aceptando avisos que nadie ve. */
+async function register(x) {
+  const s = x.toJSON(), { pushFin, pushAt } = prefs.get(); await db.insert('push_subscriptions', { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth });
+  prefs.set({ push: true, pushFin: s.endpoint, pushAt: pushFin === s.endpoint && pushAt || Date.now() }); if (pushFin && pushFin !== s.endpoint) await db.remove('push_subscriptions', { endpoint: pushFin }).catch(() => {});
 }
-/** Pide una suscripción nueva: la anterior puede seguir aceptada por el servicio y no llegar más al teléfono. */
+/** Una suscripción puede dejar de entregar sin dar error. Se renueva si tiene más de tres días o si salió un aviso que no llegó a este teléfono. */
+async function stale() {
+  const { pushAt } = prefs.get(); if (!pushAt || Date.now() - pushAt > 3 * 864e5) return true;
+  const got = (await (await (await caches.open('avisos')).match('ultimo'))?.json())?.at || 0, yo = me().user_id;
+  return S.reminders.some(r => { const t = r.sent_at && !r.en_resumen && r.by_user !== yo ? +new Date(r.sent_at) : 0; return t > Math.max(pushAt, got) && Date.now() - t > 12e4; });
+}
+/** Al abrir o volver a la app, a lo sumo una vez por hora, se confirma que la base tenga una suscripción que funcione. */
+let kept = 0;
+async function keepPush() {
+  const on = prefs.get().push; if (Date.now() - kept < 36e5 || on === false || !V.has('push') || !settings().vapid || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'granted') return; kept = Date.now();
+  try { const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(); if (s && await stale()) await renewPush(); else if (s || on) await register(s || await subscribe()); } catch (e) { kept = 0; throw e; }
+}
+/** Pide una suscripción nueva. */
 async function renewPush() {
-  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); await s?.unsubscribe();
-  try { await register(await subscribe()); prefs.set({ push: true }); } catch { throw new Error('No se pudo renovar la conexión de los avisos. Activá las notificaciones en Más › Avisos y probá de nuevo.'); }
-  if (s) await db.remove('push_subscriptions', { endpoint: s.endpoint }).catch(() => {});
+  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); prefs.set({ push: true }); await s?.unsubscribe(); // si se corta acá, la próxima apertura la vuelve a pedir
+  let x; try { x = await subscribe(); await register(x); } catch { throw new Error('No se pudo renovar la conexión de los avisos. Activá las notificaciones en Más › Avisos y probá de nuevo.'); }
+  if (s && s.endpoint !== x.endpoint) await db.remove('push_subscriptions', { endpoint: s.endpoint }).catch(() => {});
 }
 async function pushOff() {
   const s = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription(); if (!s) return;
@@ -485,7 +495,7 @@ const A = {
     toast(r.ok ? 'Respaldo completo.' : 'Ya se está copiando. Fijate en unos minutos.');
   },
   'noche-prueba': async b => {
-    const antes = await noche.ultima(), id = Date.now(); if (antes && !antes.llego) await renewPush(); // la anterior no llegó, o es la primera
+    const antes = await noche.ultima(), id = Date.now(); if (antes?.id && !antes.llego) await renewPush(); // la anterior no llegó
     const r = await call('/functions/v1/resumen', { method: 'POST', body: { dia: b.dia, clima: b.clima, vista: b.vista, id } }); if (r.error) throw new Error(r.error);
     prefs.set({ prueba: id }); render(true); toast('Sale en 10 segundos. Bloqueá el teléfono y esperá.');
   },
