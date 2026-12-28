@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { as, ids, pool } from './support/pg.js';
 after(() => pool.end());
 const tables = ['members', 'settings', 'cities', 'lodgings', 'events', 'guides', 'documents', 'expenses', 'budgets', 'places',
-  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status', 'pagos', 'vistos'];
+  'place_votes', 'missions', 'journal', 'reminders', 'push_subscriptions', 'change_log', 'flight_status', 'pagos', 'vistos', 'valija'];
 const count = async (u, t, w = 'true') => Number((await as(u, `select count(*) n from ${t} where ${w}`)).rows[0].n);
 const denied = p => assert.rejects(p, e => ['42501'].includes(e.code));
 
@@ -494,4 +494,27 @@ test('el peso de los archivos: cada persona ve solo el de los que puede abrir', 
   const f = await of(ids.family); assert.equal(f['docs/a.pdf'], 1500000); assert.ok(!('docs/c.pdf' in f)); assert.ok(!('media/solo/y.jpg' in f)); assert.ok(!('docs/b.pdf' in f));
   assert.deepEqual(await of(ids.outsider), {}); await assert.rejects(as(null, 'select public.pesos()'), { code: '42501' });
   await pool.query('update storage.objects set metadata=null');
+});
+test('valija: lo personal es solo de su dueño, lo de la familia es de todos y la cuenta de los avisos es de cada uno', async () => {
+  const una = async (u, w) => (await as(u, `select * from valija where ${w}`)).rows;
+  for (const u of [ids.admin, ids.budget, ids.family]) assert.ok((await una(u, 'user_id is not null')).every(x => x.user_id === u));
+  const f = await una(ids.family, 'true'); assert.deepEqual(f.map(x => x.clave).sort(), ['adaptadores', 'botiquin', 'campera', 'pasaporte', 'remedios']); assert.ok((await una(ids.admin, 'true')).some(x => x.clave === 'candado'));
+  const suyo = f.find(x => x.clave === 'remedios').id, comun = f.find(x => x.clave === 'botiquin').id, w = x => `where id='${x}'`;
+  for (const u of [ids.admin, ids.budget, ids.outsider]) { assert.equal((await as(u, `update valija set hecho=true ${w(suyo)} returning id`)).rowCount, 0); assert.equal((await as(u, `delete from valija ${w(suyo)}`)).rowCount, 0); await denied(as(u, `insert into valija(user_id,texto) values('${ids.family}','x')`)); }
+  await denied(as(ids.outsider, `insert into valija(texto) values('x')`)); await denied(as(ids.family, `update valija set user_id=null ${w(suyo)}`)); await denied(as(ids.family, 'select * from private.valija_base')); await denied(as(ids.family, `select * from private.valija_aviso('${ids.admin}','valija:vispera')`));
+  const r = (await as(ids.budget, `update valija set hecho=true, hecho_en=now() ${w(comun)} returning lleva`)).rows[0]; assert.equal(r.lleva, ids.budget, 'quien lo resuelve lo lleva');
+  // Un tilde viejo que llega tarde no pisa uno más nuevo, y un reloj adelantado no bloquea los siguientes.
+  const c = await pool.connect();
+  try {
+    await c.query('begin'); const set = async (h, t) => (await c.query(`update valija set hecho=$1, hecho_en=now()+$2::interval ${w(comun)} returning hecho`, [h, t])).rows[0].hecho;
+    assert.equal(await set(true, '-1 minute'), true); assert.equal(await set(false, '-1 hour'), true); assert.equal(await set(false, '1 day'), false); assert.equal(await set(true, '0'), true);
+    const aviso = async (u, k) => (await c.query('select * from private.valija_aviso($1,$2)', [u, k])).rows[0];
+    assert.deepEqual(await aviso(ids.family, 'valija:vispera'), { titulo: 'Mañana salimos: te faltan 3 cosas', texto: 'Falta 1 cosa de la familia. Tocá para ver cuáles.' });
+    await c.query(`insert into push_subscriptions(endpoint,user_id,p256dh,auth) values('https://p/f',$1,'x','x'),('https://p/a',$2,'x','x'),('https://p/o',$3,'x','x')`, [ids.family, ids.admin, ids.later]);
+    await c.query(`update valija set hecho=true where user_id=$1 or user_id is null`, [ids.family]); await c.query(`update reminders set sent_at=now() where coalesce(clave,'') !~ '^valija:'`); await c.query(`update reminders set fires_at=now() where clave='valija:semana'`);
+    assert.equal((await c.query('select * from push_claim()')).rowCount, 0); let l = (await c.query('select * from push_claim_event()')).rows;
+    assert.deepEqual(l.map(x => [x.endpoint, x.title, x.url]), [['https://p/a', 'La valija, con tiempo: te faltan 4 cosas', './#/mas/valija']], 'a quien ya tiene todo no se le avisa');
+    await c.query(`update reminders set fires_at=now() where clave='valija:vispera'`); l = (await c.query('select * from push_claim_event() order by endpoint')).rows; assert.equal(l.length, 2); assert.match(l[1].title, /está todo guardado/); assert.equal((await c.query('select * from push_claim_event()')).rowCount, 0);
+    const b = (await c.query('select respaldo_datos() v')).rows[0].v.tablas['public.valija']; assert.ok(b.length && b.every(x => x.user_id === null), 'el respaldo no lleva lo personal');
+  } finally { await c.query('rollback'); c.release(); }
 });

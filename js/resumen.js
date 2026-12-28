@@ -125,7 +125,7 @@ export function resumen(todo, day, { nombre = '', clima = [] } = {}) {
   const docs = (data.documents || []), llevar = [];
   if (propios.some(e => e.kind === 'vuelo')) llevar.push({ icon: 'user', texto: 'Pasaporte, a mano' });
   for (const e of propios.filter(e => e.status === 'confirmado')) { const l = docsFor(e, docs).filter(d => ['pasaje', 'entrada', 'reserva'].includes(d.kind)); if (l.length) llevar.push({ icon: 'ticket', texto: `${NOMBRE[e.kind] ? 'Pasajes' : 'Entradas o reserva'}: ${corto(e.title)}`, href: `#/docs?evento=${e.id}` }); }
-  if (day === lim.desde || tramos.some(q => q.w.from) || camas.some(s => s.type === 'out')) llevar.push({ icon: 'case', texto: 'Valijas armadas desde esta noche' });
+  if (day === lim.desde || tramos.some(q => q.w.from) || camas.some(s => s.type === 'out')) llevar.push({ icon: 'case', texto: 'Valijas armadas desde esta noche', href: '#/mas/valija' });
   for (const p of prendas) llevar.push({ icon: /paraguas|impermeable/.test(p) ? 'rain' : /solar|agua/.test(p) ? 'sun' : 'mark', texto: p[0].toUpperCase() + p.slice(1) });
 
   // Si llueve en un momento sin nada fijo bajo techo, lo que ya está pensado para el viaje y sirve igual.
