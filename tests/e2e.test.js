@@ -95,7 +95,7 @@ test('un cambio escrito directo en la base aparece solo, sin tocar nada, y baja 
     await p.evaluate(() => { window.testigo = 1; document.querySelectorAll('#main details').forEach((d, i) => { if (!i) d.open = true; }); scrollTo(0, 420); }); await p.waitForTimeout(200);
     const mira = () => p.evaluate(() => { const e = [...document.querySelectorAll('#main h2')].find(x => x.getBoundingClientRect().top > 0); return [e.textContent, Math.round(e.getBoundingClientRect().top), document.querySelector('#main details')?.open]; }), antes = await mira();
     await pool.query(`update events set starts='11:45' where id=$1`, [id]); await vuelve(p); await p.waitForFunction(() => /11:45/.test(document.querySelector('#main').innerText)); // sin versión, sin registro: igual se ve
-    const ahora = await mira(); assert.equal(ahora[0], antes[0]); assert.ok(Math.abs(ahora[1] - antes[1]) < 3, `${antes} → ${ahora}`); assert.equal(ahora[2], antes[2]); assert.equal(await p.evaluate(() => window.testigo), 1); assert.deepEqual(pedidos.filter(x => !['novedades', 'meet_state'].includes(x)), ['events']);
+    const ahora = await mira(); assert.equal(ahora[0], antes[0]); assert.ok(Math.abs(ahora[1] - antes[1]) < 3, `${antes} → ${ahora}`); assert.equal(ahora[2], antes[2]); assert.equal(await p.evaluate(() => window.testigo), 1); assert.deepEqual(pedidos.filter(x => !['novedades', 'meet_state', 'pesos'].includes(x)), ['events']);
     assert.match((await stored(p)).txt, /11:45/); assert.match(await p.innerText('#al-dia'), /^Al día · /); assert.deepEqual(p.errs, []);
   } finally { await pool.query(`update events set starts='10:30' where id=$1`, [id]); await p.context().close(); }
 });
@@ -217,7 +217,7 @@ test('conversor en dos líneas y contador de descarga', async () => {
   assert.ok(from.y > amt.y + amt.height); assert.equal(from.y, to.y); assert.equal(amt.height, from.height); assert.equal(from.height, to.height);
   await p.selectOption('#from', 'GBP'); assert.match(await text(p), /ARS/); assert.match(await text(p), /el que convierte no se divierte/); await p.screenshot({ path: shots + '/conversor.png' });
   await go(p, '#/mas/offline'); await p.evaluate(() => { window.seen = []; new MutationObserver(() => { const t = document.querySelector('#dl')?.textContent; if (t) window.seen.push(t); }).observe(document.querySelector('#main'), { childList: true, subtree: true, characterData: true }); });
-  await p.click('[data-act="download"]'); await p.waitForFunction(() => window.seen.some(t => /Descargando: \d+ de \d+/.test(t))); await p.waitForFunction(() => !document.querySelector('[data-act="download"]').disabled);
+  await p.click('[data-act="download"]'); await p.waitForFunction(() => window.seen.some(t => /Descargando: [\d,]+ MB de (unos )?[\d,]+ MB/.test(t))); await p.waitForFunction(() => !document.querySelector('[data-act="download"]').disabled);
   await p.screenshot({ path: shots + '/descarga.png' }); assert.deepEqual(p.errs, []); await p.context().close();
 });
 test('explorar: mapa chico que se amplía, y filtros que no mueven la pantalla ni reinician el mapa', async () => {
@@ -623,4 +623,41 @@ test('indicaciones: en el transporte, en el alojamiento, en la guía, sin conexi
   await p.context().setOffline(false); await pool.query(`insert into lodgings(id,city_id,scope,name,status,checkin_date,checkout_date,details) values('10000000-0000-4000-8000-000000000009','uno','family','Casa Duda','alternativa','2040-03-02','2040-03-05','{}')`); await p.reload(); await p.waitForSelector('#llegada summary:has-text("Casa Duda")');
   assert.match(await text(p), /AL LLEGAR\s+Casa Prueba\s+45 min[^\n]*\s+Casa Duda\s+No corresponde/); await p.click('#llegada summary:has-text("Casa Prueba")'); assert.match(await text(p), /Tranvía 9/); await pool.query(`delete from lodgings where name='Casa Duda'`);
   assert.deepEqual(p.errs, []); await p.context().close(); await pool.query('update events set details=$2 where id=$1', [C, antes]); await pool.query(`delete from guides where id='dia-camino'`);
+});
+test('volver: la flecha y el gesto llevan a la sección desde donde se entró', async () => {
+  const D = n => `30000000-0000-4000-8000-00000000000${n}`, at = p => p.evaluate(() => location.hash || '#/inicio'), wait = async (p, h) => { await p.waitForFunction(x => (location.hash || '#/inicio') === x, h); await p.waitForTimeout(150); };
+  const tap = async (p, h) => { await p.locator(`a[href="${h}"]`).first().evaluate(e => e.click()); await wait(p, h); }, arrow = async (p, h) => { await p.click('[data-act=back]'); await wait(p, h); };
+  await pool.query(`update documents set passenger='Agus', kind='pasaje', event_id=(select event_id from documents where id=$1) where id=$2`, [D(1), D(2)]);
+  try {
+    const p = await open('admin', '2040-01-10T15:00:00Z'); await p.waitForSelector('.count');
+    await tap(p, '#/mas'); await tap(p, '#/mas/frases'); await arrow(p, '#/mas');
+    const n = await p.evaluate(() => history.length); await tap(p, '#/mas/presupuesto'); await tap(p, '#/mas/presupuesto?tramo=solo'); await tap(p, '#/mas/presupuesto'); await tap(p, '#/mas/presupuesto?tramo=solo'); assert.equal(await p.evaluate(() => history.length), n); await arrow(p, '#/mas');
+    await tap(p, '#/mas/presupuesto'); await tap(p, '#/mas/presupuesto?tramo=solo'); await p.goBack(); await wait(p, '#/mas'); // el gesto del teléfono hace lo mismo
+    await tap(p, '#/docs'); await p.evaluate(() => document.querySelectorAll('.city-docs').forEach(d => { d.open = true; })); await tap(p, '#/doc/' + D(1)); await tap(p, '#/doc/' + D(2)); await tap(p, '#/doc/' + D(1)); await arrow(p, '#/docs');
+    // Una misma ficha vuelve a cada lugar desde donde se la abrió.
+    await tap(p, '#/viaje'); await tap(p, '#/ciudad/uno'); await tap(p, '#/dia/uno/2040-03-03'); await p.click('.dias-nav .sig'); await wait(p, '#/dia/uno/2040-03-04'); await p.click('.dias-nav a:first-child'); await wait(p, '#/dia/uno/2040-03-03'); await arrow(p, '#/ciudad/uno'); await arrow(p, '#/viaje');
+    await p.reload(); await p.waitForSelector('#main .pad'); await tap(p, '#/ciudad/uno'); await p.reload(); await p.waitForSelector('#main .pad'); await arrow(p, '#/viaje'); // también después de actualizarse sola
+    // En círculo: ciudad, alojamiento, documento y otra vez el alojamiento.
+    await tap(p, '#/ciudad/uno'); const e = '#/evento/20000000-0000-4000-8000-000000000001'; await tap(p, e); await tap(p, '#/doc/' + D(1)); await arrow(p, e); await arrow(p, '#/ciudad/uno');
+    // Dos toques rápidos cuentan como uno.
+    await tap(p, e); await p.evaluate(() => { const b = document.querySelector('[data-act=back]'); b.click(); setTimeout(() => b.click(), 0); }); await wait(p, '#/ciudad/uno'); await p.waitForTimeout(300); assert.equal(await at(p), '#/ciudad/uno');
+    assert.deepEqual(p.errs, []);
+    // Entrar directo por un enlace: sube a un lugar lógico, sin salir de la app.
+    const q = await p.context().newPage(); await q.goto(U + '#/doc/' + D(1)); await q.waitForSelector('#pdf'); await arrow(q, '#/docs'); const r = await p.context().newPage(); await r.goto(U + e); await r.waitForSelector('[data-act=back]'); await arrow(r, '#/ciudad/uno'); await arrow(r, '#/viaje'); assert.equal(await r.locator('[data-act=back]').count(), 0);
+    // Un aviso del teléfono abre una ficha encima de lo que se miraba: la flecha vuelve ahí.
+    await tap(p, '#/mas'); await tap(p, '#/mas/frases'); await p.evaluate(h => location.assign(h), e); await wait(p, e); await arrow(p, '#/mas/frases'); await arrow(p, '#/mas'); await p.context().close();
+  } finally { await pool.query(`update documents set passenger=null, kind='recibo', event_id=null where id=$1`, [D(2)]); }
+});
+test('viaje sin conexión: cuánto pesa, cuánto hay y cuánto falta, en MB', async () => {
+  const big = Buffer.alloc(2_340_000, 1), old = blobs.get('media/family/tour-1.jpg'); blobs.set('media/family/pesada.jpg', { type: 'image/jpeg', data: big });
+  await pool.query(`insert into storage.objects(bucket_id,name) values('trip','media/family/pesada.jpg')`); await pool.query(`update cities set hero_path='media/family/pesada.jpg' where id='dos'`);
+  for (const [n, b] of blobs) await pool.query(`update storage.objects set metadata=jsonb_build_object('size',$2::int) where name=$1`, [n, b.data.length]);
+  try {
+    const p = await open('family'); await p.waitForSelector('.count'); await go(p, '#/mas'); assert.match(await text(p), /Viaje sin conexión\s+Faltan [\d,]+ MB/);
+    await go(p, '#/mas/offline'); let t = await text(p); assert.match(t, /Peso total\s+(unos )?[\d,]+ MB\s+Ya descargado\s+(Nada|[\d,]+ MB)\s+Falta\s+(unos )?2,\d MB/); await p.screenshot({ path: shots + '/peso-falta.png' });
+    await p.evaluate(zoomText, 1.5); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await p.click('[data-act=download]'); await p.waitForFunction(() => /Todo el viaje está/.test(document.querySelector('#main').innerText)); t = await text(p); assert.match(t, /Falta\s+Nada/); await p.screenshot({ path: shots + '/peso-listo.png' });
+    const real = await p.evaluate(() => new Promise(ok => { const r = indexedDB.open('portal-private', 1); r.onsuccess = () => { r.result.transaction('blobs').objectStore('blobs').getAll().onsuccess = e => ok(e.target.result.reduce((n, b) => n + b.size, 0)); }; })), shown = +t.match(/Ya descargado\s+([\d,]+) MB/)[1].replace(',', '.'); assert.ok(Math.abs(shown - real / 1e6) <= 0.06, `${shown} contra ${real}`);
+    await p.context().setOffline(true); await go(p, '#/mas'); assert.match(await text(p), /Todo descargado · [\d,]+ MB/); assert.deepEqual(p.errs, []); await p.context().close();
+  } finally { blobs.delete('media/family/pesada.jpg'); await pool.query(`update cities set hero_path=null where id='dos'`); await pool.query(`delete from storage.objects where name='media/family/pesada.jpg'`); await pool.query('update storage.objects set metadata=null'); if (old) blobs.set('media/family/tour-1.jpg', old); }
 });

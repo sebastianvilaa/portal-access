@@ -416,3 +416,11 @@ test('pagos: salen del gasto, cambian solos, no inventan y la familia no recibe 
   } finally { await c.query('rollback'); c.release(); }
   await denied(as(ids.admin, `update pagos set estado='pagado'`)); await denied(as(ids.family, 'select * from private.ver_pagos()'));
 });
+test('el peso de los archivos: cada persona ve solo el de los que puede abrir', async () => {
+  await pool.query(`update storage.objects set metadata='{"size":1500000}' where name in ('docs/a.pdf','docs/c.pdf','media/solo/y.jpg')`);
+  const of = async id => (await as(id, 'select public.pesos() v')).rows[0].v;
+  assert.equal((await of(ids.admin))['docs/c.pdf'], 1500000);
+  const f = await of(ids.family); assert.equal(f['docs/a.pdf'], 1500000); assert.ok(!('docs/c.pdf' in f)); assert.ok(!('media/solo/y.jpg' in f)); assert.ok(!('docs/b.pdf' in f));
+  assert.deepEqual(await of(ids.outsider), {}); await assert.rejects(as(null, 'select public.pesos()'), { code: '42501' });
+  await pool.query('update storage.objects set metadata=null');
+});
