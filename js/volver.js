@@ -12,7 +12,7 @@ const beside = (a, b) => kind(a) === kind(b) && SHEETS.includes(kind(a));
 export function above(h, S) {
   const [a, b] = parts(h), city = id => id ? ['#/viaje', '#/ciudad/' + id] : ['#/viaje'], row = t => S[t]?.find(r => r.id === decodeURIComponent(b || ''));
   const l = root(h) ? [] : a === 'mas' ? b === 'escena' ? ['#/mas', '#/mas/admin'] : ['#/mas'] : a === 'ciudad' ? ['#/viaje'] : ['dia', 'comer', 'elegir'].includes(a) ? city(b)
-    : a === 'evento' ? city(row('events')?.city_id) : a === 'alojamiento' ? city(row('lodgings')?.city_id) : a === 'idea' ? city(row('guides')?.body?.ciudad) : a === 'doc' ? ['#/docs'] : ['lugar', 'grupo'].includes(a) ? ['#/explorar'] : ['#/inicio'];
+    : a === 'evento' ? city(row('events')?.city_id) : a === 'alojamiento' ? city(row('lodgings')?.city_id) : a === 'idea' ? city(row('guides')?.body?.ciudad) : a === 'resumen' ? ['#/inicio'] : a === 'doc' ? ['#/docs'] : ['lugar', 'grupo'].includes(a) ? ['#/explorar'] : ['#/inicio'];
   return l.map(x => ({ h: x }));
 }
 /** Camino de la pantalla `h` cuando se llega desde `from` ({ h, i, up }). */

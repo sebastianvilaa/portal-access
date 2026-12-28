@@ -7,7 +7,7 @@ import { agenda } from './flow.js';
  * dia   body: { ciudad, dia, resumen, foto, estado: 'definido' | 'propuesta', recorrido: [lugar, …], bloques: [bloque, …] }
  *       bloque: { momento, titulo, nota, lugares: [lugar, …], cerca: [lugar, …], opciones: [lugar, …], consejos: [{ tipo, texto }], practico: [texto, …] }
  *       lugar: { evento: id } | { alojamiento: 'ingreso' | 'salida' } | { idea: id } | { nombre, texto, ver: [texto, …], duracion, lugar, estado, enlace, foto, traslado: id de evento, parte: 'ida' | 'viaje' | 'llegada' }
- * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace }
+ * idea  body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, precio, verificado, encaja, cambio: 'libre' | 'reemplaza', fotos, enlace, techo: true si sirve con lluvia }
  *
  * destacado body: { ciudad, resumen, especial, ver: [texto, …], duracion, lugar, lat, lng, fotos, enlace }, con ficha propia; o { ciudad, idea: id } o { ciudad, evento: id }, y resumen si hace falta otra bajada:
  *       el lugar ya tiene su ficha y se enlaza esa, sin repetir el contenido.
