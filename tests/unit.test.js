@@ -100,6 +100,16 @@ test('portada: los textos se leen sobre cualquier foto', () => {
   const bare = L.legible(plain(255), 64, 76, [[0.6, 0.28, 0.95, 0.4]]); assert.ok((lum(0.94) + 0.05) / (lum(1 - bare) + 0.05) >= 4.5); // donde no hay sombra fija
   assert.ok(L.legible(plain(120), 64, 76, zones) < white);
 });
+test('puerta, cinta y andén: qué vale entre lo cargado a mano y lo informado, y cuándo se ofrece', () => {
+  const v = (valor, at, campo = 'puerta') => ({ event_id: 'e', campo, valor, seen_at: at }), f = (gate, at, cambio) => ({ data: { dep: { gate }, desde: { puerta: { v: gate, at, cambio } } } }), d = (s, l) => { const x = L.dato('e', 'puerta', s, l); return x && [x.valor, x.otro?.valor ?? x.otro ?? null, !!x.visto]; };
+  assert.equal(d(null, []), null); assert.deepEqual(d(f('B1', '2040-03-02T10:00Z'), []), ['B1', null, false]); assert.deepEqual(d(null, [v('A1', '2040-03-02T09:00Z'), v('A2', '2040-03-02T09:30Z')]), ['A2', null, true]);
+  assert.deepEqual(d(f('B1', '2040-03-02T10:00Z', false), [v('A1', '2040-03-02T09:50Z')]), ['A1', 'B1', true]); assert.deepEqual(d(f('B1', '2040-03-02T10:00Z', true), [v('A1', '2040-03-02T09:50Z')]), ['B1', 'A1', false]);
+  assert.deepEqual(d(f('B1', '2040-03-02T10:00Z', false), [v('A1', '2040-03-02T08:50Z')]), ['B1', 'A1', false]); assert.deepEqual(d(f('b1', '2040-03-02T10:00Z', true), [v('B1', '2040-03-02T08:50Z')]), ['B1', null, true]);
+  const e = { kind: 'vuelo', status: 'confirmado', day: '2040-03-02', starts: '09:00', tz: D.HOME_TZ, ends: '18:00', end_tz: 'Europe/London', details: { servicio: 'XX 12', desde: 'Uno (AAA)' } }, c = (t, cerca, s) => L.cargables(e, s, new Date(t), cerca).join(); // 12:00 a 18:00 UTC
+  assert.deepEqual(['2040-03-01T11:00Z', '2040-03-02T07:00Z', '2040-03-02T09:00Z', '2040-03-02T12:15Z', '2040-03-02T19:00Z', '2040-03-02T20:30Z'].map(t => c(t, true)), ['', '', 'puerta', 'puerta,cinta', 'cinta', '']); assert.equal(c('2040-03-02T13:00Z', true, { data: { status: 'scheduled', dep: { estimated: '2040-03-02T11:00', delay: 120 } } }), 'puerta'); assert.equal(c('2040-03-01T13:00Z'), 'puerta,cinta');
+  const r = { XX: { nombre: 'A', checkin_h: 24, checkin_cierra_min: 60, mostrador_min: 45, puerta_min: 20, por_salida: { AAA: { mostrador_min: 75 } } } }, x = L.embarque(e, r), h = t => t.toISOString().slice(5, 16); assert.deepEqual([x.abre, x.fin, x.valijas, x.ir, x.cierra].map(h), ['03-01T12:00', '03-02T11:00', '03-02T10:45', '03-02T11:00', '03-02T11:40']);
+  const y = L.embarque(e, r, { data: { status: 'scheduled', dep: { estimated: '2040-03-02T10:00' } } }); assert.deepEqual([h(y.cierra), h(y.fin), y.demora], ['03-02T12:40', '03-02T11:00', true]); assert.equal(L.embarque({ ...e, details: {} }, r), null);
+});
 test('volver: cada pantalla sabe desde qué sección se entró', async () => {
   const N = await import('../js/volver.js'), S = { events: [{ id: 'e1', city_id: 'uno' }], lodgings: [{ id: 'l1', city_id: 'uno' }], guides: [{ id: 'g1', body: { ciudad: 'uno' } }] };
   /** Recorre pantallas como lo haría una persona y devuelve el camino final. */

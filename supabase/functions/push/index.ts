@@ -14,9 +14,10 @@ Deno.serve(async (req) => {
   webpush.setVapidDetails('https://sebastianvilaa.github.io/portal-access/', vapid.publicKey, vapid.privateKey);
   let sent = 0, failed = 0;
   const group = (await rpc('push_claim_group', {}) ?? []).map((d: Record<string, string>) => ({ ...d, now: true }));
-  for (const d of [...group, ...await rpc('push_claim', {}) ?? []]) {
+  const events = (await rpc('push_claim_event', {}) ?? []).map((d: Record<string, string>) => ({ ...d, now: true }));
+  for (const d of [...group, ...events, ...await rpc('push_claim', {}) ?? []]) {
     try {
-      await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify({ title: d.title, body: d.body, url: d.url, tag: d.tag ?? d.reminder }), d.now ? { TTL: 1200, urgency: 'high' } : { TTL: 3600 });
+      await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify({ title: d.title, body: d.body, url: d.url, tag: d.tag ?? d.reminder }), d.now ? { TTL: d.ttl ?? 1200, urgency: 'high' } : { TTL: 3600 });
       sent++;
     } catch (e) {
       failed++;
