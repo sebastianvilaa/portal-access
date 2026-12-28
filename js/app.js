@@ -14,6 +14,7 @@ import { holdView } from './sitio.js';
 import * as volver from './volver.js';
 import * as auxilio from './imprevistos.js';
 import * as valija from './valija.js';
+import * as pase from './pase.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { choices } from './flow.js';
@@ -137,6 +138,7 @@ function hydrate() {
   const w = $('[data-wx]', main); if (w) weather(w);
   const m = $('#map', main); if (m) drawMap(m);
   const d = $('#pdf', main); if (d) openDoc(d);
+  pase.preparar(main);
   if ($('#stage-ready', main)) stageReady();
   if ($('#amt', main)) fx();
   const n = $('[data-count]', main); if (n && !matchMedia('(prefers-reduced-motion: reduce)').matches && !hydrate.done) { hydrate.done = true; const to = +n.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 700); n.textContent = Math.round(to + (1 - k) ** 3 * Math.min(40, to)); if (k < 1 && n.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f); }
@@ -521,6 +523,7 @@ let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote', 'task-do
 document.addEventListener('click', async e => {
   const k = e.target.closest('a[data-cat]'); if (k) { e.preventDefault(); return pickCategory(k); }
   const l = e.target.closest('a[href^="#/"]'); if (l && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); volver.open(l.hash); return; }
+  const w = e.target.closest('a[data-pase]'); if (w) { if (!pase.listo(w)) { e.preventDefault(); toast(await pase.firmar(w) ? 'Listo: tocá otra vez para agregarlo.' : 'Para agregar el pase hace falta conexión. La entrada original se abre igual, desde Docs.'); } return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const tap = b.dataset.act + (b.dataset.id || ''); if (running.has(tap) || (ONCE.includes(b.dataset.act) && tap === lastTap.k && e.timeStamp - lastTap.t < 400)) return; lastTap = { k: tap, t: e.timeStamp }; running.add(tap); // un doble toque cuenta una vez
   try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); } finally { running.delete(tap); }
@@ -572,8 +575,8 @@ $('#form').onsubmit = async e => {
   try { await auth.login($('#email').value.trim(), pw); await store.claim(); await store.sync(); enter(); keepPush().catch(() => {}); }
   catch (x) { if (auth.user) await auth.logout(); gateOn(x instanceof store.NoAccess ? denied : x instanceof Offline ? 'No hay conexión.' : x instanceof ApiError && x.status < 500 ? 'No se pudo ingresar. Verificá tus datos.' : 'El servicio no responde. Probá más tarde.'); } finally { go.disabled = false; }
 };
-addEventListener('online', () => refresh(false, true)); addEventListener('offline', () => { document.body.classList.add('off'); fresh(); });
-document.addEventListener('visibilitychange', tick); addEventListener('pageshow', e => { if (e.persisted) tick(); });
+addEventListener('online', () => { refresh(false, true); pase.preparar(main); }); addEventListener('offline', () => { document.body.classList.add('off'); fresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pase.preparar(main); }); document.addEventListener('visibilitychange', tick); addEventListener('pageshow', e => { if (e.persisted) tick(); });
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) portada.pause(); else if (portada.rested() && auth.user && gate.hidden) newCover(true).then(() => { if (['', 'inicio'].includes(route().p[0] || '') && !$('#sheet').open && !$('#stage')) render(true); }); });
 

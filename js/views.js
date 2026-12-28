@@ -9,6 +9,7 @@ import { indicaciones, deEstadia } from './indicaciones.js';
 import { alternativas, destacados, mesa, puerta } from './guia.js';
 import { comida, fechas } from './plan.js';
 import { actual } from './ticket.js';
+import { bloque, deDocumento } from './pase.js';
 
 export const gmap = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 export const gdir = q => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}`;
@@ -289,7 +290,7 @@ export function eventPage(id) {
   ${e.description ? html`<p>${e.description}</p>` : ''}
   ${indicaciones(e)}
   <dl>${fact('Lugar', e.place)}${fact('Proveedor', e.provider)}${fact('Servicio', d.servicio)}${fact('Terminal', d.terminal)}${fact('Asientos', d.asientos)}${fact('Equipaje', d.equipaje)}${fact('Duración', d.duracion)}${fact('Recorrido', d.recorrido)}${fact('Notas', d.notas)}</dl>
-  <div class="row">${docs.map(x => html`<a class="btn" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`)}${e.maps_query || e.place ? html`<a class="btn ghost" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${d.enlace && /^https:/.test(d.enlace) ? html`<a class="btn ghost" href="${d.enlace}" target="_blank" rel="noopener">Sitio oficial</a>` : ''}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}</div>${['vuelo', 'tren'].includes(e.kind) && e.status !== 'cancelado' && has('herramientas') ? html`<a class="line" href="#/mas/ayuda/${e.kind}?ref=${e.id}">${icon('ojo', 'hot')}<span><b>¿Algo salió mal?</b><small>Si lo perdiste, lo cancelaron o está demorado</small></span>${icon('next')}</a>` : ''}${missing('event_id', e)}${backstage(e, 'events')}</div>`;
+  ${bloque(docs)}<div class="row">${docs.map(x => html`<a class="btn" href="#/doc/${x.id}">${icon('ticket')} ${x.passenger || x.title}</a>`)}${e.maps_query || e.place ? html`<a class="btn ghost" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${d.enlace && /^https:/.test(d.enlace) ? html`<a class="btn ghost" href="${d.enlace}" target="_blank" rel="noopener">Sitio oficial</a>` : ''}${has('bitacora') ? html`<button class="btn ghost" data-act="new-memory" data-event="${e.id}">${icon('cam')} Guardar recuerdo</button>` : ''}</div>${['vuelo', 'tren'].includes(e.kind) && e.status !== 'cancelado' && has('herramientas') ? html`<a class="line" href="#/mas/ayuda/${e.kind}?ref=${e.id}">${icon('ojo', 'hot')}<span><b>¿Algo salió mal?</b><small>Si lo perdiste, lo cancelaron o está demorado</small></span>${icon('next')}</a>` : ''}${missing('event_id', e)}${backstage(e, 'events')}</div>`;
 }
 // ---------- Fichas de alojamientos y actividades ----------
 export const shots = r => { const f = (r.details?.fotos || []).filter(p => p?.path), one = r.photo_path || r.details?.foto; return f.length || !one ? f : [{ path: one }]; };
@@ -361,7 +362,7 @@ function activityPage(e) {
   return html`${head({ tour: 'TOUR', comida: 'PARA COMER' }[e.kind] || 'VISITA', D.longDay(e.day), true, admin() ? html`<button class="round" data-act="edit-event" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button>` : '')}
   ${top(e, c, c?.name || '')}<div class="pad">${changed(e)}
   ${e.description ? html`<p class="lead">${e.description}</p>` : ''}
-  <div class="row">${e.maps_query || e.place ? html`<a class="btn" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${papers(docs, e.status === 'confirmado' && tour ? 'Falta el bono oficial.' : '')}</div>
+  ${bloque(docs)}<div class="row">${e.maps_query || e.place ? html`<a class="btn" href="${gdir(e.maps_query || e.place)}" target="_blank" rel="noopener">${icon('nav')} Cómo llegar</a>` : ''}${papers(docs, e.status === 'confirmado' && tour ? 'Falta el bono oficial.' : '')}</div>
   ${d.imperdibles?.length ? block('NO TE PIERDAS', sights(d.imperdibles)) : ''}
   ${d.recorrido ? block('EL RECORRIDO', html`<p class="pre">${d.recorrido}</p>`) : ''}
   ${d.curiosidad ? html`<aside class="fact"><small>¿SABÍAS QUE…?</small><p>${d.curiosidad}</p></aside>` : ''}
@@ -430,7 +431,7 @@ export function docPage(id) {
   const others = d.event_id ? tickets().filter(x => x.event_id === d.event_id && x.kind === d.kind && x.passenger) : [];
   return html`${head(d.kind.toUpperCase(), d.passenger || '', true, admin() ? html`<button class="round" data-act="edit-doc" data-id="${id}" aria-label="Editar">${icon('edit')}</button>` : '')}<div class="pad"><p class="lead">${d.title}</p>
   ${others.length > 1 ? html`<div class="pills">${others.map(o => html`<a href="#/doc/${o.id}" aria-current="${String(o.id === id)}">${o.passenger}</a>`)}</div>` : ''}
-  ${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} Guardar original</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
+  ${deDocumento(d)}${d.path ? html`<div class="row">${d.code_box ? html`<button class="btn" data-act="code" data-id="${id}">${icon('ticket')} Mostrar código</button>` : ''}<button class="btn ghost" data-act="save-doc" data-id="${id}">${icon('down')} Guardar original</button></div><div id="pdf" data-id="${id}" aria-label="Documento"><p class="dim">Abriendo…</p></div>` : empty('Falta subir el archivo', admin() ? 'Subilo desde Docs con el botón +.' : '')}${sync(d)}</div>`;
 }
 
 // ---------- Más ----------

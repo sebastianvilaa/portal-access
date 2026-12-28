@@ -1,5 +1,5 @@
 import { test as prueba, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import { createRequire } from 'node:module';
-import { start, server, blobs, keys, pool, ensayos } from './support/server.js'; import { as, ids } from './support/pg.js'; import { zoomText, problems } from './support/ajuste.js';
+import { start, server, blobs, keys, pool, ensayos } from './support/server.js'; import { as, ids } from './support/pg.js'; import { zoomText, problems } from './support/ajuste.js'; import { pkpass } from './support/pase.js';
 const { chromium } = createRequire(import.meta.url)('playwright'); const PORT = process.env.PORT || 4173, U = `http://localhost:${PORT}/`; let b; const shots = 'capturas'; fs.mkdirSync(shots, { recursive: true });
 before(async () => { await start(); b = await chromium.launch(); const p = await b.newPage(); await p.setContent('<h1>PASAJE DE PRUEBA</h1><div style="width:200px;height:200px;background:repeating-linear-gradient(90deg,#000 0 6px,#fff 6px 10px)"></div>'); blobs.set('docs/a.pdf', { type: 'application/pdf', data: await p.pdf() }); blobs.set('docs/d.pdf', blobs.get('docs/a.pdf')); blobs.set('docs/b.pdf', blobs.get('docs/a.pdf')); await p.close(); for (const [n, t] of [['media/family/casa-1.jpg', 'Living'], ['media/family/casa-2.jpg', 'Cocina'], ['media/solo/refugio.jpg', 'Refugio'], ['media/family/tour-1.jpg', 'Plaza'], ['media/family/idea-1.jpg', 'Torre'], ['media/family/dia-1.jpg', 'Techos']]) blobs.set(n, { type: 'image/jpeg', data: await foto(t) }); });
 after(async () => { await b.close(); server.closeAllConnections(); server.close(); await pool.end(); });
@@ -845,4 +845,24 @@ test('valija: tildar, sumar con una palabra, quién lo lleva, sin conexión y al
   await a.click('.salida .tick >> nth=0'); await a.waitForFunction(() => /^1 de/.test(document.querySelector('.salida .van small').textContent)); assert.deepEqual(await a.evaluate(problems), []); await a.screenshot({ path: shots + '/valija-salida.png', fullPage: true }); await a.waitForTimeout(300); assert.deepEqual(a.errs, []); await a.context().close();
   const d = await open('admin', '2040-03-07T10:00:00Z'); await d.waitForSelector('.quick'); await go(d, '#/mas/valija'); t = await d.innerText('.salida'); assert.match(t, /CIUDAD DOS[\s\S]*0 de/); assert.match(t, /Candado/); await d.context().close();
   const v = await open('family', '2040-02-29T15:00:00Z'); await v.waitForSelector('.count'); await go(v, '#/mas/avisos'); assert.match(await text(v), /Mañana salimos: revisá la valija\s+Te faltan 3 cosas\./); await v.click('.line >> text=Mañana salimos'); await v.waitForSelector('.cosa'); await v.context().close();
+});
+test('pase de Wallet: botón directo en el celular, el propio primero, y nada donde no hay pase', async () => {
+  const E = '20000000-0000-4000-8000-000000000002', X = '30000000-0000-4000-8000-0000000000a', iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1', android = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36';
+  const yo = (await pool.query('select display_name v from members where user_id=$1', [ids.family])).rows[0].v;
+  for (const [n, quien] of [[1, yo], [2, 'Bea']]) {
+    blobs.set(`docs/w${n}.pkpass`, { type: 'application/vnd.apple.pkpass', data: Buffer.from(pkpass()) }); await pool.query(`insert into storage.objects(bucket_id,name) values('trip',$1)`, [`docs/w${n}.pkpass`]);
+    await pool.query(`insert into documents(id,scope,city_id,event_id,kind,passenger,title,path,sha256,has_prices,pases) values($1,'family','uno',$2,'entrada',$3,$4,$7,$5,false,$6)`, [X + n, E, quien, 'Entrada ' + n, String(n).repeat(64), JSON.stringify([{ path: `docs/w${n}.pkpass`, vence: '2040-03-03T22:30:00Z' }]), `docs/w${n}.pdf`]);
+  }
+  try {
+    for (const [ua, w] of [[iphone, 'APPLE WALLET'], [android, 'GOOGLE WALLET']]) {
+      const p = await open('family', '2040-03-02T10:00:00Z', { userAgent: ua }); await p.waitForSelector('#main .pad'); await go(p, '#/evento/' + E); await p.waitForFunction(() => /token=/.test(document.querySelector('[data-pase]')?.href)); const t = await text(p);
+      assert.match(t, new RegExp(w + '\\s+Agregar el mío')); assert.match(t, /Llevar también los de los demás/); assert.match(await p.getAttribute('.pases .btn', 'href'), /w1\.pkpass/); if (ua === iphone) { await p.evaluate(() => document.querySelector('.pases').scrollIntoView({ block: 'center' })); await p.screenshot({ path: shots + '/wallet.png' }); }
+      const r = await p.request.get(await p.getAttribute('.pases .btn', 'href')); assert.equal(r.headers()['content-type'], 'application/vnd.apple.pkpass'); assert.deepEqual([...await r.body()], [...pkpass()]);
+      await go(p, `#/doc/${X}2`); await p.waitForFunction(() => /w2.*token=/.test(document.querySelector('[data-pase]')?.href)); assert.match(await text(p), /Agregar a (Apple|Google) Wallet/); if (ua === iphone) await p.screenshot({ path: shots + '/wallet-doc.png' });
+      await p.context().setOffline(true); await p.evaluate(() => { const a = document.querySelector('[data-pase]'); a.href = '#'; }); await p.clock.runFor(31 * 60e3); await p.click('[data-pase]'); await p.waitForFunction(() => /hace falta conexión/.test(document.body.innerText)); await p.context().setOffline(false);
+      await go(p, '#/doc/30000000-0000-4000-8000-000000000001'); assert.equal(await p.locator('[data-pase]').count(), 0); assert.deepEqual(p.errs, []); await p.context().close();
+    }
+    const q = await open('family', '2040-03-02T10:00:00Z', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/143.0' }); await q.waitForSelector('#main .pad'); await go(q, '#/evento/' + E); assert.match(await text(q), /se agrega abriendo esta pantalla en el celular/); assert.equal(await q.locator('[data-pase]').count(), 0); await q.context().close();
+    const v = await open('family', '2040-03-05T10:00:00Z', { userAgent: iphone }); await v.waitForSelector('#main .pad'); await go(v, '#/evento/' + E); assert.equal(await v.locator('.pases').count(), 0); await v.context().close();
+  } finally { await pool.query(`delete from documents where id in ('${X}1','${X}2')`); await pool.query(`delete from storage.objects where name like 'docs/w%'`); }
 });
