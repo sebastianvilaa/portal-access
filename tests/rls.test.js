@@ -171,6 +171,7 @@ test('avisos de vuelo: calculados con la regla, en su huso, se corren con la dem
   const e = await vuelo('family', 48, { viajan: ['Bea', 'Fede', 'Lara'] }); let a = await avisos(e.id);
   assert.deepEqual([Object.keys(a).sort(), a.checkin.m, a.puerta.m, a.cierre.m], [['checkin', 'cierre', 'puerta'], -1440, -75, -35]);
   assert.match(a.checkin.title, /^Ya podés hacer el check-in: Uno → Dos$/); assert.match(a.checkin.body, /^Viajan Bea, Fede y Lara\. Cierra el .* hora de Uno\. Calculado con la regla de Aerolínea/); assert.match(a.puerta.body, /Mirá en las pantallas[\s\S]*Mandan las pantallas/);
+  const uno = await avisos((await vuelo('family', 48, { viajan: ['Bea'] })).id); assert.match(uno.checkin.body, /^Viaja Bea\. Cierra/);
   const cierra = (await locales(e, -20)).slice(11); assert.equal(a.cierre.title, `La puerta cierra a las ${cierra}: Uno → Dos`);
   // Demora: embarque se corre, check-in no. Y la puerta conocida pasa al texto.
   const base = { status: 'scheduled', dep: { scheduled: await locales(e, 0), estimated: await locales(e, 90), delay: 90, gate: 'B7' }, arr: {} }; await estado(e.id, base); a = await avisos(e.id);
