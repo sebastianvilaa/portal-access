@@ -11,6 +11,7 @@ import { holdView } from './sitio.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { choices } from './flow.js';
+import * as L from './logic.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
 const main = $('#main'), gate = $('#gate'); fit.start();
@@ -298,6 +299,18 @@ const easyKey = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.
 async function backup(body) { const r = await call('/functions/v1/respaldo', { method: 'POST', body, slow: true }); if (r.error) throw new Error(r.error); return r; }
 const copyKey = (mail, key) => ({ label: 'Copiar datos', run: () => navigator.clipboard.writeText([location.origin + location.pathname, mail, key].filter(Boolean).join('\n')).then(() => toast('Copiado.'), () => toast('No se pudo copiar.')) });
 const F = {
+  /** Una sola casilla: se escribe lo que dice la pantalla y listo. Sin conexión queda anotado con su hora y sale después. */
+  dato(e, campo) {
+    const c = L.CAMPOS[campo], x = V.visto(e, campo), mine = x?.visto?.user_id === me().user_id && x.visto, solo = e.scope === 'solo';
+    const d = sheet(c.title, html`<form class="una"><label class="vh" for="dato">${c.name}</label><input id="dato" name="v" maxlength="6" placeholder="${c.eg}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><p class="err" role="alert"></p><button class="btn wide">${solo ? 'Guardar' : 'Avisar a todos'}</button></form><p class="dim">${e.title}.${x ? ` Ahora figura ${x.valor}. ${V.autoria(e, campo, x)}.` : ''}</p>${mine ? html`<button class="btn ghost" data-quitar>Quitar ${mine.valor}</button>` : ''}`), i = $('#dato', d), off = () => !navigator.onLine || document.body.classList.contains('off');
+    const said = t => toast(off() ? 'Guardado en el teléfono. Se avisa al recuperar la conexión.' : t); i.focus();
+    $('form', d).onsubmit = async ev => {
+      ev.preventDefault(); const valor = L.clean(i.value); if (!/^[A-Z0-9][A-Z0-9 -]{0,5}$/.test(valor)) { $('.err', d).textContent = `Escribí ${c.what} como figura en la pantalla, por ejemplo ${c.eg}.`; return i.focus(); }
+      closeSheet(); if (x?.valor === valor && x.visto) return toast(`Ya figuraba ${valor}.`);
+      await quick({ op: 'insert', table: 'vistos', row: { id: uuid(), event_id: e.id, campo, valor, scope: e.scope, user_id: me().user_id, seen_at: new Date().toISOString() } }); said(solo ? 'Guardado.' : 'Listo. Les avisamos a los demás.');
+    };
+    const q = $('[data-quitar]', d); if (q) q.onclick = async () => { closeSheet(); await quick({ op: 'delete', table: 'vistos', match: { id: mine.id } }); said('Quitado.'); };
+  },
   event(e) {
     const d = e?.details || {}, v = { status: 'planificado', kind: 'actividad', day: today(), tz: V.city(here())?.tz, city_id: here(), ...e, asientos: d.asientos, equipaje: d.equipaje, terminal: d.terminal, notas: d.notas, salida_alojamiento: d.salida_alojamiento };
     form(e ? 'Editar' : 'Agregar al itinerario', [['title', 'Título', 'text', true], ['kind', 'Tipo', 'select', ['vuelo', 'tren', 'traslado', 'tour', 'actividad', 'comida', 'libre']], ['status', 'Estado', 'select', ST], ['city_id', 'Ciudad', 'select', cities()], ['day', 'Fecha', 'date', true], ['starts', 'Hora de inicio', 'time'], ['part', 'Sin hora: momento del día', 'select', ['', 'Mañana', 'Mediodía', 'Tarde', 'Atardecer', 'Noche']], ['tz', 'Zona horaria', 'select', TZ()], ['end_day', 'Fecha de fin', 'date'], ['ends', 'Hora de fin', 'time'], ['end_tz', 'Zona horaria de fin', 'select', ['', ...TZ()]], ['place', 'Lugar o punto de encuentro'], ['provider', 'Proveedor'], ['description', 'Descripción', 'area'], ['asientos', 'Asientos'], ['equipaje', 'Equipaje'], ['terminal', 'Terminal'], ['salida_alojamiento', 'Hora sugerida para salir del alojamiento', 'time'], ['notas', 'Notas (sin importes: las ve toda la familia)', 'area'], ['source', 'Fuente del dato']], v, async o => {
@@ -403,7 +416,7 @@ const A = {
   translate: () => { const t = $('#tr-text').value.trim(); if (!t) return $('#tr-text').focus(); window.open(`https://translate.google.com/?sl=es&tl=${$('#tr-to').value}&op=translate&text=${encodeURIComponent(t)}`, '_blank', 'noopener'); },
   del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },
   drop: async b => { done(await change({ op: 'delete', table: b.t, match: { id: b.id } })); render(true); },
-  'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
+  dato: b => F.dato(find('events', b.id), b.campo), 'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
   'new-memory': b => { const e = b.event && find('events', b.event); F.memory(entry('recuerdo', e ? { event_id: e.id, city_id: e.city_id || null, day: e.day <= today() ? e.day : today() } : {})); }, 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
   'new-receipt': () => F.receipt(), 'new-reminder': () => F.reminder(), 'link-member': () => F.link(), 'new-account': () => F.account(), 'new-key': b => F.newKey(V.person(b.id)), 'edit-member': b => F.member(V.person(b.id)), show: slides, nearby: b => nearby(b.city),
   'new-task': () => F.task(), task: b => F.task(find('tasks', b.id)), 'task-done': b => F.taskDone(find('tasks', b.id)), 'task-open': async b => { const t = find('tasks', b.id); await quick({ op: 'update', table: 'tasks', match: { id: t.id }, version: t.version, patch: { state: 'abierta' } }); toast('Volvió a la lista.'); },

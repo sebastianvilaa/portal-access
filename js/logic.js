@@ -108,6 +108,40 @@ export function flightView(f, now = new Date(), train = false) {
   const late = d.dep?.delay >= (train ? 3 : 15) && d.status === 'scheduled', bad = ['cancelled', 'diverted', 'incident'].includes(d.status);
   return { label: d.corta ? 'No llega a destino' : d.unknown ? 'Demorado, sin hora' : late ? `Demorado ${d.dep.delay} min` : train && d.status === 'scheduled' ? 'En horario' : FLIGHT[d.status] || 'Sin estado informado', tone: bad ? 'bad' : late || d.unknown ? 'late' : '', why: reason(d.motivo), dep: side(d.dep), arr: side(d.arr), old: d.status !== 'landed' && now - new Date(f.checked_at) > (train ? 0.5 : 3) * 36e5 };
 }
+/** Lo que se puede cargar a mano al verlo en una pantalla: de dónde sale en el estado informado y cómo se nombra. */
+export const CAMPOS = {
+  puerta: { name: 'Puerta', title: '¿Qué puerta es?', eg: 'B24', what: 'la puerta', of: d => d?.dep?.gate }, cinta: { name: 'Cinta de valijas', title: '¿Qué cinta es?', eg: '7', what: 'la cinta', of: d => d?.arr?.belt },
+  anden: { name: 'Andén', title: '¿Qué andén es?', eg: '4', what: 'el andén', of: d => d?.dep?.platform },
+};
+export const clean = v => String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+/** El dato que vale. Misma regla que private.dato() en la base: lo cargado a mano cede si el servicio informa un cambio posterior;
+ *  si el servicio recién empieza a informarlo, solo le gana a una carga de más de una hora. `otro` es lo que dice la otra fuente, si no coincide. */
+export function dato(id, campo, status, vistos) {
+  const v = CAMPOS[campo].of(status?.data) || null, d = status?.data?.desde?.[campo], m = vistos.filter(x => x.event_id === id && x.campo === campo).sort((a, b) => new Date(b.seen_at) - new Date(a.seen_at))[0];
+  if (!m) return v ? { valor: v } : null;
+  if (!v || clean(v) === m.valor) return { valor: m.valor, visto: m, igual: !!v };
+  return d && new Date(d.at) > +new Date(m.seen_at) + (d.cambio ? 0 : 36e5) ? { valor: v, otro: m } : { valor: m.valor, visto: m, otro: v };
+}
+/** Hora de salida y de llegada corridas por la demora informada. */
+export function legTimes(e, status) {
+  if (!e.starts) return null; const d = status?.data, prog = instant(e.day, e.starts, e.tz), t = (d?.status || 'scheduled') === 'scheduled' && d?.dep?.estimated;
+  const est = t ? instant(t.slice(0, 10), t.slice(11, 16), e.tz) : prog, late = Math.min(Math.max(d?.dep?.delay || 0, 0), 1440) * 6e4;
+  return { prog, sale: Math.abs(est - prog) <= 864e5 ? est : prog, llega: new Date(+(e.ends ? instant(e.end_day || e.day, e.ends, e.end_tz || e.tz) : +prog + 6 * 36e5) + late), late };
+}
+/** Qué tiene sentido cargar ahora. `cerca`: solo en el rato en que esa pantalla está a la vista, para Inicio. */
+export function cargables(e, status, now = new Date(), cerca = false) {
+  if (!['vuelo', 'tren'].includes(e.kind) || e.status !== 'confirmado' || !e.starts || ['cancelled'].includes(status?.data?.status)) return [];
+  const { prog, sale, llega, late } = legTimes(e, status), t = +now, H = 36e5, out = Math.max(+sale, +prog + late);
+  const salida = t >= prog - (cerca ? 4 : 24) * H && t < out + (cerca ? 0.5 : 1) * H, vuelta = t >= (cerca ? out : prog - 24 * H) && t < +llega + (cerca ? 2 : 4) * H;
+  return e.kind === 'tren' ? (salida ? ['anden'] : []) : [salida && 'puerta', vuelta && 'cinta'].filter(Boolean);
+}
+/** Horarios de check-in y embarque según la regla de la aerolínea, o null si no está cargada. Los de embarque siguen a la demora informada. */
+export function embarque(e, reglas, status) {
+  if (e.kind !== 'vuelo' || e.status !== 'confirmado' || !e.starts) return null;
+  const all = reglas?.[String(e.details?.servicio || '').toUpperCase().replace(/\s/g, '').slice(0, 2)]; if (!all) return null;
+  const r = { ...all, ...all.por_salida?.[/\(([A-Z]{3})\)/.exec(e.details?.desde || '')?.[1]] }, { prog, sale } = legTimes(e, status), at = (t, min) => min == null ? null : new Date(t - min * 6e4), cierra = at(sale, r.puerta_min);
+  return { r, abre: at(prog, r.checkin_h * 60), fin: at(prog, r.checkin_cierra_min), valijas: /sin valija/i.test(e.details?.equipaje || '') ? null : at(prog, r.mostrador_min), ir: at(cierra, r.ir_min ?? 40), cierra, demora: sale - prog > 9 * 6e4 };
+}
 /** Foto al azar entre las que hace más tiempo que no salen. Nunca repite la anterior y, si puede, cambia de ciudad. */
 export function choose(list, seen = [], rnd = Math.random) {
   if (!list.length) return null;
