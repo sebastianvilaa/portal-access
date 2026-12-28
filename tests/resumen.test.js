@@ -46,15 +46,15 @@ test('el tiempo se mira donde están y a las horas que importan, y recomienda', 
 // ---------- Envío ----------
 const secreto = async () => (await pool.query('select cron_secret s from private.push_config')).rows[0].s;
 function mundo({ hora, clima = true, falla = null }) {
-  const envios = [], pedidos = [];
+  const envios = [], pedidos = [], tareas = [];
   const push = { setVapidDetails() {}, async sendNotification(s, d, o) { if (falla?.(s)) throw Object.assign(new Error('x'), { statusCode: falla(s) }); envios.push({ a: s.endpoint, ...JSON.parse(d), ttl: o.TTL }); } };
   const go = async (u, o) => {
     if (u.includes('open-meteo')) { pedidos.push(u); if (!clima) throw new Error('caído'); const q = new URL(u).searchParams.get('start_date'), h = [...Array(24).keys()]; return Response.json({ hourly: { time: h.map(x => `${q}T${String(x).padStart(2, '0')}:00`), temperature_2m: h.map(() => 11), precipitation_probability: h.map(() => 90), precipitation: h.map(() => 1), weather_code: h.map(() => 61), wind_gusts_10m: h.map(() => 10), uv_index: h.map(() => 1) } }); }
     const f = u.split('/').pop(), b = JSON.parse(o.body), k = Object.keys(b), sub = /^Bearer x\.(.+)\.x$/.exec(o.headers.Authorization);
     const sql = `select public.${f}(${k.map((n, i) => `${n}=>$${i + 1}`)}) v`, x = sub ? await as(JSON.parse(atob(sub[1])).sub, sql, Object.values(b)) : await pool.query(sql, Object.values(b)); return Response.json(x.rows[0].v);
   };
-  const pedir = async (headers, body = {}) => (await handle(new Request('http://x', { method: 'POST', headers, body: JSON.stringify(body) }), { url: 'http://base', service: 's', anon: 'a', push, fetch: go, now: () => new Date(hora) })).json();
-  return { envios, pedidos, cron: async b => pedir({ 'x-cron-secret': await secreto() }, b), pedir };
+  const pedir = async (headers, body = {}) => (await handle(new Request('http://x', { method: 'POST', headers, body: JSON.stringify(body) }), { url: 'http://base', service: 's', anon: 'a', push, fetch: go, now: () => new Date(hora), luego: p => tareas.push(p), pausa: 0 })).json();
+  return { envios, pedidos, tareas, cron: async b => pedir({ 'x-cron-secret': await secreto() }, b), pedir };
 }
 const limpiar = async () => { await pool.query('delete from private.resumenes'); await pool.query('delete from push_subscriptions'); await pool.query(`update private.push_config set vapid = '{"publicKey":"p","privateKey":"k"}'`); for (const n of ['admin', 'family']) await pool.query('insert into push_subscriptions(endpoint,user_id,p256dh,auth) values($1,$2,$3,$3)', ['https://t/' + n, ids[n], 'k']); };
 
@@ -76,7 +76,7 @@ test('si no llegó a ningún teléfono se vuelve a intentar; un teléfono dado d
 test('el ensayo llega solo a quien administra, marcado, y no gasta el aviso real', async () => {
   await limpiar(); const m = mundo({ hora: '2039-12-01T12:00:00Z' }), yo = n => ({ authorization: `Bearer x.${btoa(JSON.stringify({ sub: ids[n] }))}.x` });
   for (const n of ['family', 'budget', 'outsider']) assert.equal((await m.pedir(yo(n), { dia: '2040-03-03' })).error, 'No autorizado.'); assert.equal((await m.pedir({ 'x-cron-secret': 'malo' })).error, 'No autorizado.');
-  assert.equal((await m.pedir(yo('admin'), { dia: '2040-03-03', clima: 'lluvia', vista: 'familia' })).ok, true); assert.deepEqual(m.envios.map(x => x.a), ['https://t/admin']); assert.match(m.envios[0].title, /^Ensayo · /); assert.match(m.envios[0].body, /Clima de ejemplo/);
+  assert.equal((await m.pedir(yo('admin'), { dia: '2040-03-03', clima: 'lluvia', vista: 'familia', id: 7 })).ok, true); await Promise.all(m.tareas); assert.deepEqual([m.envios[0].tag, m.envios[0].prueba], ['ensayo-7', 7]); assert.deepEqual(m.envios.map(x => x.a), ['https://t/admin']); assert.match(m.envios[0].title, /^Ensayo · /); assert.match(m.envios[0].body, /Clima de ejemplo/);
   assert.equal(m.pedidos.length, 0); assert.equal((await pool.query('select 1 from private.resumenes')).rowCount, 0); assert.match((await m.pedir(yo('admin'), { dia: '2041-01-01' })).error, /no es del viaje/);
 });
 test('nadie llama a las funciones del servidor desde la app, y lo que ya cuenta el resumen no sale aparte', async () => {
