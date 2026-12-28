@@ -326,6 +326,23 @@ test('pendientes: quién los ve, quién los cambia y las funciones de carga', as
   await f('resolver_pendiente', n.id, 'Avisado'); await assert.rejects(f('resolver_pendiente', n.id, null), /abierto/); const h = (await pool.query(`select * from private.ver_pendientes(true) where id=$1`, [n.id])).rows[0]; assert.deepEqual([h.estado, h.resuelto_via, h.nota, h.propio], ['resuelta', 'ChatGPT', 'Avisado', true]);
   await f('reabrir_pendiente', n.id); assert.equal((await pool.query(`select state from tasks where id=$1`, [n.id])).rows[0].state, 'abierta');
 });
+test('venta: se escribe en la ficha, llega al pendiente, se valida y no toca reservas ni estados', async () => {
+  const E = 'a0000000-0000-4000-8000-0000000000f1', val = async (t, p = []) => (await pool.query(t, p)).rows[0]?.v, venta = (id, v) => val('select private.venta($1,$2) v', [id, JSON.stringify(v)]);
+  await val('select private.cargar($1,false) v', [JSON.stringify([{ tabla: 'events', id: E, datos: { scope: 'family', city_id: 'uno', kind: 'actividad', title: 'Torre Prueba', status: 'pendiente', day: '2040-03-04', tz: 'Europe/London', details: { pendientes: ['Comprar entradas', 'Confirmar el acceso'], horarios: 'De 10 a 17' } } }])]);
+  const T = async k => (await pool.query(`select * from tasks where event_id=$1 and kind=$2`, [E, k])).rows[0], buy = await T('compra'), lista = async id => (await pool.query('select revisar from private.ver_ventas() where id=$1', [id])).rows[0];
+  assert.deepEqual([buy.venta, (await lista(buy.id)).revisar], [null, true]);
+  const r = await venta(buy.id, { estado: 'cerrada', desde: '2099-02-01', hasta: '2099-02-28', nota: 'Suelen abrir un mes antes.' }); assert.equal(r.venta.desde, '2099-02-01'); assert.match(r.venta.revisado, /^\d{4}-\d\d-\d\d$/);
+  const e = (await pool.query('select status, details from events where id=$1', [E])).rows[0]; assert.deepEqual([e.status, e.details.horarios, e.details.venta], ['pendiente', 'De 10 a 17', r.venta]); assert.equal((await T('confirmacion')).venta, null); assert.equal((await lista(buy.id)).revisar, false);
+  for (const [v, m] of [[{ estado: 'quizas' }, /abierta o cerrada/], [{ estado: 'cerrada', desde: '1/2' }, /AAAA-MM-DD/], [{ estado: 'cerrada', desde: '2040-02-02', hasta: '2040-02-01' }, /antes de empezar/], [{ estado: 'cerrada', confirmada: true }, /solo «desde»/], [{ estado: 'abierta', desde: '2040-02-02' }, /no lleva fechas/], [{ estado: 'abierta', precio: 3 }, /no admitido/], [{ estado: 'abierta', nota: 'Sale 30 GBP' }, /importes/]]) await assert.rejects(venta(buy.id, v), m);
+  await assert.rejects(venta((await T('confirmacion')).id, { estado: 'abierta' }), /Solo las compras/);
+  await venta(buy.id, { estado: 'cerrada', desde: '2020-01-01', confirmada: true }); assert.equal((await lista(buy.id)).revisar, true); await venta(buy.id, null); assert.equal((await T('compra')).venta, null);
+  assert.equal(await val(`select details ? 'venta' v from events where id=$1`, [E]), false);
+  // Un preparativo y un pendiente suelto.
+  const g = (await pool.query(`select id from tasks where key='preparativo:q1'`)).rows[0].id; await venta(g, { estado: 'abierta', accion: 'pedir' }); assert.equal(await val(`select body->'venta'->>'accion' v from guides where id='q1'`), 'pedir'); await venta(g, null);
+  const own = (await val('select private.pendiente($1) v', [JSON.stringify({ titulo: 'Tren suelto', grupo: 'transportes', tipo: 'compra' })])).id; await venta(own, { estado: 'abierta' }); await val('select private.tareas_sync() v'); assert.equal(await val(`select venta->>'estado' v from tasks where id=$1`, [own]), 'abierta');
+  await denied(as(ids.admin, `select private.venta('${buy.id}', '{"estado":"abierta"}')`)); await denied(as(ids.admin, 'select * from private.ver_ventas()'));
+  await pool.query(`update tasks set state='resuelta' where id=$1`, [own]); await pool.query(`update events set status='cancelado' where id=$1`, [E]);
+});
 test('portadas de Inicio: control de ámbito, archivo y crédito, y cada uno recibe solo las suyas', async () => {
   const run = async (id, portada) => (await pool.query('select private.cargar($1,false) v', [JSON.stringify([{ tabla: 'cities', id, datos: { editorial: { portada } } }])])).rows[0].v, foto = (path, o) => ({ path, credit: 'Alguien', ...o });
   const bad = async (id, p, m) => { const r = await run(id, p); assert.equal(r.ok, false); assert.match(r.error, m); }, before = (await pool.query(`select editorial from cities where id='uno'`)).rows[0].editorial;

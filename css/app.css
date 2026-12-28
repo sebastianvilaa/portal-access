@@ -200,6 +200,7 @@ dialog#viewer{grid-template-columns:minmax(0,1fr);width:100%;max-width:none;heig
 /* Pendientes */
 .todo-home>small{flex:none;font-weight:600}
 .task .body{flex:1;min-width:0;min-height:48px;padding:0;border:0;background:none;text-align:left;color:inherit}.task .body:disabled{cursor:default;opacity:1}.task small{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}.task em{font-style:normal}.task em .i{width:15px;height:15px;vertical-align:-2px}
+.venta.ya{color:var(--lime)}.venta-n{display:grid;gap:6px}.venta-n p{margin:0}.sale{display:flex;flex-wrap:wrap;gap:2px 12px}.sale em,.tl .sale em{font-style:normal;color:inherit}.tl .sale .ya{color:var(--lime)}
 .kind{font:600 .875rem/1.4 var(--mid);letter-spacing:.04em;color:var(--dim)}.kind::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:currentColor;vertical-align:1px}.kind.compra{color:var(--hot)}.kind.decision{color:var(--lime)}.kind.pago{color:#ffc46b}.kind.confirmacion{color:#9cc9ff}
 .fold{border-top:1px solid var(--line)}.fold>summary{padding:14px 0}.fold .row{margin:8px 0}.task-info{display:grid;gap:12px;margin-bottom:18px}
 /* Guía de cada actividad */

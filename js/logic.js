@@ -1,4 +1,4 @@
-import { localDay, daysBetween, instant, HOME_TZ } from './dates.js';
+import { localDay, daysBetween, addDays, dateText, instant, HOME_TZ } from './dates.js';
 
 /** Fase del viaje según las ciudades que esta persona puede ver. */
 export function phase(settings, cities, now = new Date(), forcedDay = null) {
@@ -131,4 +131,25 @@ export function legible(px, w, h, texts, kind = 'cover') {
     l.sort((a, b) => a - b); need = Math.max(need, l[Math.floor(l.length * 0.95)] || 0);
   }
   return Math.min(0.8, Math.max(need, sum / (w * h) / 255 > 0.3 ? 0.14 : 0)); // las fotos de día se bajan un poco para conservar el clima de la portada
+}
+
+/** Cuándo se abre una venta, en palabras. Un mes entero se nombra por el mes. */
+function ventana(a, b) {
+  const mes = d => dateText(d).split(' de ')[1], entero = a && b && a.endsWith('-01') && addDays(b, 1).endsWith('-01');
+  if (entero) return a.slice(0, 7) === b.slice(0, 7) ? `en ${mes(a)}` : `entre ${mes(a)} y ${mes(b)}`;
+  if (a && b && a !== b) return a.slice(0, 7) === b.slice(0, 7) ? `entre el ${Number(a.slice(8))} y el ${dateText(b)}` : `entre el ${dateText(a)} y el ${dateText(b)}`;
+  return a ? `cerca del ${dateText(a)}` : `antes del ${dateText(b)}`;
+}
+/**
+ * Si una compra ya se puede hacer. `espera`: todavía no, así que no hay apuro. `cuando`: la fecha, aclarando si es una estimación.
+ * Sin dato cargado devuelve null y no se muestra nada.
+ */
+export function sale(v, today) {
+  if (!['abierta', 'cerrada'].includes(v?.estado)) return null;
+  const day = d => /^\d{4}-\d\d-\d\d$/.test(d || '') ? d : null, a = day(v.desde), b = day(v.hasta), verb = ['reservar', 'pedir'].includes(v.accion) ? v.accion : 'comprar', ya = { espera: false, texto: `Ya se puede ${verb}`, cuando: '' };
+  if (v.estado === 'abierta' || v.confirmada && a && a <= today) return ya;
+  const no = `Todavía no se puede ${verb}`; if (!a && !b) return { espera: true, texto: no, cuando: 'Sin fecha anunciada' };
+  if (v.confirmada && a) return { espera: true, texto: no, cuando: `Se habilita el ${dateText(a)}` };
+  if ((b || a) < today) return { espera: false, texto: `Ya se debería poder ${verb}`, cuando: 'Falta comprobarlo' };
+  return { espera: true, estimada: true, texto: no, cuando: a && a <= today ? 'Se habilitaría en estos días' : `Estimado: ${ventana(a, b)}` };
 }
