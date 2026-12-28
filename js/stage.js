@@ -2,6 +2,7 @@ import { db, Offline } from './api.js';
 import { kv, file, fileUrl } from './store.js';
 import { html, $, icon } from './ui.js';
 import { funcion, medios } from './actos.js';
+import { mando } from './mando.js';
 // Presentación a pantalla completa. El guion, las fotos y la música están en la base y solo los lee quien administra. Si el guion viene por actos, lo reproduce actos.js.
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -12,16 +13,21 @@ export async function load(id) {
 export const intro = r => html`<div class="pad"><p>${r.data.nota}</p><p id="stage-ready" class="dim" role="status">Preparando fotos y música…</p>
   <button class="btn wide" data-act="stage-wait" disabled>Esperar el código</button><button class="btn ghost wide" data-act="stage-now" disabled>Ver ahora, sin código</button>
   <button class="btn ghost wide" data-act="stage-sound" disabled>Probar el sonido</button>
-  <p class="dim">Tocá la pantalla, la barra espaciadora o las flechas para pasar. Con P se pausa y con Escape se sale. Antes de empezar, probá el sonido y subí el volumen con los botones del teléfono.</p>${r.data.creditos ? html`<details class="fold"><summary>Créditos de las fotos</summary><p class="dim">${r.data.creditos.join(' / ')}. Wikimedia Commons.</p></details>` : ''}</div>`;
+  <p class="dim">${r.data.actos ? 'Avanza sola. Tocá la pantalla o mové el mouse para ver los controles: pausar, seguir, retroceder, avanzar y salir. Con teclado: espacio pausa y sigue, las flechas cambian de escena y Escape sale.' : 'Tocá la pantalla, la barra espaciadora o las flechas para pasar. Con P se pausa y con Escape se sale.'} Antes de empezar, probá el sonido y subí el volumen con los botones del teléfono.</p>${r.data.creditos ? html`<details class="fold"><summary>Créditos de las fotos</summary><p class="dim">${r.data.creditos.join(' / ')}. Wikimedia Commons.</p></details>` : ''}</div>`;
 
 let ready = null;
 /** Deja fotos y música listas en memoria, para que nada dependa de la conexión durante la función. */
-export async function prepare(r) {
+export async function prepare(r, avance = () => {}) {
   if (ready && !ready.bad && JSON.stringify(ready.r) === JSON.stringify(r)) return 0;
-  const acts = r.data.actos, paths = acts ? medios(r.data) : [...new Set(r.data.escenas.flatMap(s => s.fotos || []).map(f => f.path || f))], img = new Map(), tunes = {}; let bad = 0;
-  for (const p of paths) { try { const i = new Image(); i.src = await fileUrl(p); await i.decode(); img.set(p, i.src); } catch { bad++; } }
-  for (const a of acts || []) if (a.video) { try { img.set(a.video, await fileUrl(a.video)); } catch { bad++; } }
-  for (const [n, s] of acts ? acts.filter(a => a.audio).map(a => [a.audio, { path: a.audio }]) : Object.entries(r.data.musica || {})) { try { tunes[n] = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await (await file(s.path)).arrayBuffer()); } catch { bad++; } }
+  const acts = r.data.actos, paths = acts ? medios(r.data) : [...new Set(r.data.escenas.flatMap(s => s.fotos || []).map(f => f.path || f))], img = new Map(), tunes = {}; let bad = 0, hechos = 0;
+  const musica = async (n, path) => { tunes[n] = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await (await file(path)).arrayBuffer()); };
+  const tareas = [
+    ...(acts ? acts.filter(a => a.audio).map(a => () => musica(a.audio, a.audio)) : Object.entries(r.data.musica || {}).map(([n, s]) => () => musica(n, s.path))),
+    ...(acts || []).filter(a => a.video).map(a => async () => { img.set(a.video, await fileUrl(a.video)); }),
+    ...paths.map(p => async () => { const i = new Image(); i.src = await fileUrl(p); await i.decode(); img.set(p, i.src); }),
+  ], total = tareas.length;
+  const turno = async () => { for (let t; (t = tareas.shift());) { try { await t(); } catch { bad++; } avance(++hechos, total); } };
+  await Promise.all(Array.from({ length: 8 }, turno)); // De a ocho: lo que tarda es la espera de cada pedido, no el peso.
   ready = { r, img, tunes, bad }; return bad;
 }
 // En el iPhone, el sonido web se calla con el interruptor de silencio salvo que la página se declare como reproductor.
@@ -36,8 +42,8 @@ export function sound() {
 /** Muestra la presentación. Con `coded` espera la señal del código impreso. */
 export async function play(coded) {
   const { r, img, tunes } = ready, scenes = r.data.escenas || [], box = document.createElement('section'); box.id = 'stage'; box.tabIndex = -1; box.setAttribute('aria-label', 'Presentación'); document.body.append(box); box.focus();
-  if (trial) { trial.close(); trial = null; } session('playback'); const ctx = new AudioContext(); ctx.resume(); let lock = null, src = null, n = -1, timer = 0, left = 0, since = 0, paused = false, over = false, begun = false, blobs = [], show2 = null;
-  box.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}); navigator.wakeLock?.request('screen').then(l => { lock = l; if (over) l.release(); }).catch(() => {});
+  if (trial) { trial.close(); trial = null; } session('playback'); const ctx = new AudioContext(); ctx.resume(); let lock = null, src = null, n = -1, timer = 0, left = 0, since = 0, paused = false, over = false, begun = false, blobs = [], show2 = null, ctl = null; box.classList.toggle('costado', !!r.data.horizontal);
+  box.requestFullscreen?.({ navigationUI: 'hide' }).then(() => r.data.horizontal && screen.orientation?.lock?.('landscape')).catch(() => {}); navigator.wakeLock?.request('screen').then(l => { lock = l; if (over) l.release(); }).catch(() => {});
   const tune = name => { if (src) { const [s, g] = src; g.gain.setTargetAtTime(0, ctx.currentTime, 0.5); s.stop(ctx.currentTime + 3); src = null; } if (!tunes[name]) return; const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = tunes[name]; s.loop = !!r.data.musica[name].loop; s.connect(g).connect(ctx.destination); s.start(); src = [s, g]; };
   const arm = ms => { clearTimeout(timer); left = ms; since = performance.now(); if (ms) timer = setTimeout(() => show(n + 1), ms); };
   function show(i) {
@@ -50,18 +56,20 @@ export async function play(coded) {
     const num = $('.num', el); if (num && !still()) { const t0 = performance.now(), len = secs * 550, step = t => { const k = Math.min(1, (t - t0) / len); num.textContent = Math.round(s.numero * (1 - (1 - k) ** 3)); if (k < 1 && el.isConnected) requestAnimationFrame(step); }; requestAnimationFrame(step); }
     arm(s.espera || i === scenes.length - 1 ? 0 : secs * 1000);
   }
-  const go = d => { if (!begun) return; if (paused) pause(); if (show2) return show2.ir(d); show(Math.max(0, n + d)); };
-  function pause() { if (!begun) return; paused = !paused; box.classList.toggle('paused', paused); if (show2) return show2.pausa(paused); if (paused) { clearTimeout(timer); if (left) left = Math.max(200, left - (performance.now() - since)); ctx.suspend(); } else { ctx.resume(); if (left) arm(left); } }
-  const start = () => { if (begun || over) return; begun = true; if (!r.data.actos) return show(0); box.replaceChildren(); show2 = funcion({ box, ctx, data: r.data, tunes, url: p => img.get(p) }); show2.empezar(); };
-  const keys = e => { const k = e.key; if ([' ', 'ArrowRight', 'PageDown', 'Enter'].includes(k)) go(1); else if (['ArrowLeft', 'PageUp'].includes(k)) go(-1); else if (k === 'p' || k === 'P') pause(); else if (k === 'Escape') close(); else return; e.preventDefault(); };
+  const go = d => { if (!begun) return; if (show2) { show2.ir(d); return ctl.ver(); } if (paused) pause(); show(Math.max(0, n + d)); };
+  function pause() { if (!begun) return; paused = !paused; box.classList.toggle('paused', paused); if (show2) { show2.pausa(paused); return ctl.ver(); } if (paused) { clearTimeout(timer); if (left) left = Math.max(200, left - (performance.now() - since)); ctx.suspend(); } else { ctx.resume(); if (left) arm(left); } }
+  const start = () => { if (begun || over) return; begun = true; if (!r.data.actos) return show(0); box.replaceChildren(); show2 = funcion({ box, ctx, data: r.data, tunes, url: p => img.get(p) }); show2.empezar(); ctl = mando(box, show2, { go, pause, close, paused: () => paused }); };
+  const seguir = () => { if (!paused && show2.donde().espera) { show2.ir(1); return true; } };
+  const keys = e => { const k = e.key; if (show2 && [' ', 'Enter'].includes(k)) { if (!seguir()) pause(); } else if ([' ', 'ArrowRight', 'PageDown', 'Enter'].includes(k)) go(1); else if (['ArrowLeft', 'PageUp'].includes(k)) go(-1); else if (k === 'p' || k === 'P') pause(); else if (k === 'Escape') close(); else return; e.preventDefault(); };
   const full = () => { if (!document.fullscreenElement) close(); };
+  const tapada = () => { if (document.hidden && show2 && !paused) pause(); };
   let armed = false;
   function close() {
-    if (over) return; over = true; clearTimeout(timer); show2?.cerrar(); removeEventListener('keydown', keys, true); document.removeEventListener('fullscreenchange', full); lock?.release(); ctx.close(); session('auto'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); box.remove(); blobs.forEach(b => URL.revokeObjectURL(b));
+    if (over) return; over = true; clearTimeout(timer); show2?.cerrar(); ctl?.cerrar(); document.removeEventListener('visibilitychange', tapada); removeEventListener('keydown', keys, true); document.removeEventListener('fullscreenchange', full); lock?.release(); ctx.close(); session('auto'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); box.remove(); blobs.forEach(b => URL.revokeObjectURL(b));
     if (armed) db.rpc('stage_arm', { p_id: r.id, p_on: false }).catch(() => {});
   }
-  addEventListener('keydown', keys, true); document.addEventListener('fullscreenchange', full); addEventListener('hashchange', close, { once: true });
-  box.onclick = e => { if (!paused && ctx.state !== 'running') ctx.resume(); if (e.target.closest('.leave')) close(); else go(e.clientX < innerWidth * 0.2 ? -1 : 1); };
+  addEventListener('keydown', keys, true); document.addEventListener('fullscreenchange', full); document.addEventListener('visibilitychange', tapada); addEventListener('hashchange', close, { once: true });
+  box.onclick = e => { if (!paused && ctx.state !== 'running') ctx.resume(); if (e.target.closest('.leave')) close(); else if (e.target.closest('.mando')) return; else if (show2) { if (!seguir()) ctl.alternar(); } else go(e.clientX < innerWidth * 0.2 ? -1 : 1); };
   if (!coded) return start();
   box.innerHTML = String(html`<div class="scene telon"><div class="words"><p>${r.data.telon || ''}</p></div><button class="leave" aria-label="Salir">${icon('x')}</button></div>`);
   try { await db.rpc('stage_arm', { p_id: r.id, p_on: true }); armed = true; } catch (e) { close(); throw e; }

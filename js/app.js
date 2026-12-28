@@ -104,7 +104,7 @@ async function moreView(b, q) {
 }
 let stage = null, show1 = null;
 async function stagePage(id) { if (me()?.role !== 'admin') return V.stagePage(); stage ||= await import('./stage.js'); show1 = await stage.load(id).catch(() => null); return V.stagePage(show1, show1 && stage.intro(show1)); }
-async function stageReady() { const r = show1, bad = await stage.prepare(r), p = $('#stage-ready', main); if (!p) return; p.textContent = bad ? `Faltan ${bad} fotos o músicas. Revisá la conexión y volvé a entrar.` : 'Todo listo.'; main.querySelectorAll('[data-act^=stage-]').forEach(b => { b.disabled = false; }); }
+async function stageReady() { const r = show1, bad = await stage.prepare(r, (n, de) => { const p = $('#stage-ready', main); if (p) p.textContent = `Preparando… ${n} de ${de}`; }), p = $('#stage-ready', main); if (!p) return; p.textContent = bad ? `Faltan ${bad} fotos o músicas. Revisá la conexión y volvé a entrar.` : 'Todo listo.'; main.querySelectorAll('[data-act^=stage-]').forEach(b => { b.disabled = false; }); }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); show(e.target); } }), { rootMargin: '300px' });
 async function show(img) {
   const front = img.closest('.cover,.hero.front');
