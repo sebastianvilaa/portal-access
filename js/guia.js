@@ -84,7 +84,7 @@ export function comerPage(id, day) {
   const c = city(id), all = c ? P.comida(S, id) : []; if (!all.length) return gone();
   const del = day ? P.comida(S, id, day) : [], l = del.length ? del : all, e = c.editorial || {}, ver = l.map(g => g.body.verificado).sort()[0];
   return html`${head('COMER Y TOMAR', del.length ? `${c.name} · ${D.weekday(day)} ${D.dayMonth(day)}` : c.name)}<div class="pad guia comer">
-    ${del.length ? html`<a class="btn ghost" href="#/comer/${id}" data-replace>Ver todo lo de ${c.name}</a>` : html`<section><h2 class="h">QUÉ SE COME ACÁ</h2>${e.platos?.length ? html`<ul class="dots-l">${e.platos.map(p => html`<li><b>${p.nombre}.</b> ${p.texto}</li>`)}</ul>` : html`<p>${e.food}</p>`}</section>`}
+    ${del.length ? html`<a class="btn ghost" href="#/comer/${id}">Ver todo lo de ${c.name}</a>` : html`<section><h2 class="h">QUÉ SE COME ACÁ</h2>${e.platos?.length ? html`<ul class="dots-l">${e.platos.map(p => html`<li><b>${p.nombre}.</b> ${p.texto}</li>`)}</ul>` : html`<p>${e.food}</p>`}</section>`}
     ${Object.entries(MESA).map(([k, t]) => { const x = l.filter(g => g.body.momento === k); return x.length ? html`<section><h2 class="h">${t}</h2>${x.map(g => local(g, c))}</section>` : ''; })}
     <p class="dim">Puntajes, precios por persona y direcciones de Google Maps, revisados el ${D.dayMonth(ver).toLowerCase()} de ${ver.slice(0, 4)}. Antes de ir, conviene mirar el horario en el mapa.</p>${creditos(l.map(g => g.body.fotos?.[0]))}</div>`;
 }

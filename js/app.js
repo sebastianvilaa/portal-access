@@ -8,19 +8,20 @@ import * as guia from './guia.js';
 import * as portada from './portada.js';
 import * as fit from './fit.js';
 import { holdView } from './sitio.js';
+import * as volver from './volver.js';
 import * as G from './grupo.js';
 import * as D from './dates.js';
 import { choices } from './flow.js';
 import { km, showKm, nextEvent, convert } from './logic.js';
 
 const main = $('#main'), gate = $('#gate'); fit.start();
-let rates = null, offline = { total: 0, have: 0 }, redraw = 0, moment = '', shown = '', owed = false, trying = 0, again = false;
+let rates = null, offline = { total: 0, have: 0 }, redraw = 0, drawn = 0, moment = '', shown = '', owed = false, trying = 0, again = false;
 
 // ---------- Navegación ----------
 const route = () => { const [p, q] = (location.hash.slice(2) || 'inicio').split('?'); return { p: p.split('/').map(decodeURIComponent), q: new URLSearchParams(q) }; };
 /** Al volver atrás, cada pantalla se abre donde se la dejó. Una visita nueva empieza arriba. */
 const dejadas = new Map(); let visita = null; if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-function place() { let n = history.state?.n; if (!n) { n = uuid(); history.replaceState({ n }, ''); } visita = n; return dejadas.get(n) || 0; }
+function place() { const { n, again } = volver.arrive(S, uuid); visita = n; return again ? 0 : dejadas.get(n) || 0; }
 async function render(keep = false, back = false) {
   if (!auth.user || (!me() && !S.legacy)) return;
   const { p: [a, b, d], q } = route(), y = keep ? scrollY : place(), turn = ++redraw; let v; moment = V.moment();
@@ -47,6 +48,7 @@ async function render(keep = false, back = false) {
   if (back && code === shown && main.firstChild) return; // nada de lo que se está viendo cambió: no se toca la pantalla
   shown = code; const kept = back ? holdView(main) : null;
   const draw = () => {
+    if (turn < drawn) return scrollTo(0, y); drawn = turn; // la animación empieza un instante después: si mientras tanto llegó información nueva, no se la tapa con la anterior
     const old = $('#map', main); main.innerHTML = String(v); main.insertAdjacentHTML('beforeend', String(html`<p id="al-dia"></p><button class="ver" data-act="update">Versión ${VERSION}</button>`)); fresh(); main.dataset.view = a;
     const now = $('#map', main); // Si es la misma ciudad, el mapa sigue donde estaba.
     if (old?.map) { if (now?.dataset.city === old.dataset.city) { old.dataset.cat = now.dataset.cat || ''; now.replaceWith(old); } else { old.map.remove(); document.body.classList.remove('map-open'); } }
@@ -61,7 +63,7 @@ async function render(keep = false, back = false) {
 }
 /** Vuelve a dibujar en segundo plano, salvo que haya una hoja abierta o algo a medio escribir. */
 const typing = () => { const e = document.activeElement; return main.contains(e) && e.matches('input:not([type=checkbox]),textarea') && !!e.value; };
-const paint = () => { if ($('#sheet').open || $('#stage') || $('#viewer') || typing()) owed = true; else render(true, true); };
+const paint = () => { if ($('#sheet').open || $('#stage') || $('#viewer') || $('progress.busy', main) || typing()) owed = true; else render(true, true); };
 const settle = () => setTimeout(() => { if (owed && auth.user && gate.hidden) paint(); }, 300);
 $('#sheet').addEventListener('close', settle); main.addEventListener('focusout', settle);
 /** Cuándo se comprobó por última vez que esto es lo último. Si no se pudo, lo dice en vez de darlo por actualizado. */
@@ -84,12 +86,13 @@ async function moreView(b, q) {
   if (b === 'misiones') return V.missions(); if (b === 'pintas') return V.pints(); if (b === 'bitacora') return V.journal();
   if (b === 'presupuesto') { rates ||= (await kv.get('fx'))?.v; const had = rates, late = loadRates(); await Promise.race([late, new Promise(r => setTimeout(r, had ? 400 : 1500))]); const shown = rates; late.then(r => { if (r?.date !== shown?.date && route().p[1] === 'presupuesto') paint(); }); return V.budget(q, rates); }
   if (b === 'avisos') { localStorage.setItem('avisos', new Date().toISOString()); return V.notices(await pushPanel()); }
+  if (!b || b === 'offline') { const late = store.learnSizes().catch(() => false); let on = true; await Promise.race([late, new Promise(r => setTimeout(r, 800))]).then(() => { on = false; }); late.then(v => { if (v && !on && route().p.join() === (b ? 'mas,offline' : 'mas')) paint(); }); }
   if (b === 'offline') return V.offline(await store.offlineState(), await store.queued());
   if (b === 'cuenta') return V.account(auth.user.email); if (b === 'preferencias') return V.preferences();
   if (b === 'admin') return V.adminPage(await pendingLog(), await db.list('stage', 'select=id,titulo:data->>titulo').catch(() => []), await db.rpc('respaldo_estado', {}).catch(() => null), await db.rpc('sincro_estado', {}).catch(() => null));
   if (b === 'escena') return stagePage(route().p[2]);
   offline = await store.offlineState();
-  return V.more(offline.have < offline.total ? `Faltan ${offline.total - offline.have} archivos` : 'Todo descargado', rates ||= (await kv.get('fx'))?.v);
+  return V.more(offline.have < offline.total ? `Faltan ${V.left(offline)}` : `Todo descargado · ${V.size(offline.bytes, offline.approx)}`, rates ||= (await kv.get('fx'))?.v);
 }
 let stage = null, show1 = null;
 async function stagePage(id) { if (me()?.role !== 'admin') return V.stagePage(); stage ||= await import('./stage.js'); show1 = await stage.load(id).catch(() => null); return V.stagePage(show1, show1 && stage.intro(show1)); }
@@ -115,7 +118,7 @@ const drawMap = m => import('./map.js').then(x => x.draw(m, spots(m), m.dataset.
 /** Cambia solo la lista y los lugares marcados: no mueve la pantalla ni reinicia el mapa. */
 function pickCategory(a) {
   const { q } = route(), cid = q.get('ciudad') || $('#map', main)?.dataset.city || V.now().city?.id || S.cities[0]?.id, cat = a.dataset.cat, box = $('#places', main), m = $('#map', main);
-  history.replaceState(null, '', a.hash); a.parentElement.querySelectorAll('a').forEach(x => x.setAttribute('aria-current', String(x === a)));
+  volver.filter(a.hash); a.parentElement.querySelectorAll('a').forEach(x => x.setAttribute('aria-current', String(x === a)));
   box.style.minHeight = Math.max(box.offsetHeight, parseFloat(box.style.minHeight) || 0) + 'px';
   box.innerHTML = String(html`${V.placeList(S.places.filter(p => p.city_id === cid && (!cat || p.category === cat)))}`); box.querySelectorAll('img[data-src]').forEach(i => seen.observe(i));
   if (m) { m.dataset.cat = cat; drawMap(m); }
@@ -153,7 +156,7 @@ function showPause() { const b = $('[data-act=fact-pause]', main); if (!b) retur
 fit.onFit(() => main.querySelectorAll('.cover .pic.in,.hero.front .pic.in').forEach(i => portada.tone(i, i.closest('.cover,.hero'), true)));
 let ticking = false;
 addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; if (visita && history.state?.n === visita) dejadas.set(visita, scrollY); document.documentElement.style.setProperty('--sy', Math.min(scrollY, 600) + 'px'); }); } }, { passive: true });
-addEventListener('hashchange', () => { if (location.hash.startsWith('#/s/')) return location.reload(); closeSheet(); render(); });
+addEventListener('hashchange', () => { if (location.hash.startsWith('#/s/')) return location.reload(); closeSheet(); if (volver.landed(S, uuid)) render(); });
 
 // ---------- Datos externos: solo se guardan con fecha y fuente ----------
 async function outside(key, url, hours, pick) {
@@ -339,7 +342,7 @@ const F = {
   },
   /** Resolver una compra pregunta si además queda confirmada en el itinerario: en ese caso la base cierra el pendiente. */
   async taskDone(t) {
-    if (t.key?.startsWith('elegir:')) { location.hash = '#/elegir/' + t.city_id; return; } // se resuelve eligiendo, no con un tilde
+    if (t.key?.startsWith('elegir:')) { volver.open('#/elegir/' + t.city_id); return; } // se resuelve eligiendo, no con un tilde
     if (t.key?.startsWith('cancelar:')) return A['bed-done']({ id: t.lodging_id });
     const e = ['compra', 'opcional'].includes(t.kind) && find('events', t.event_id), state = v => { const x = find('tasks', t.id); return quick({ op: 'update', table: 'tasks', match: { id: x.id }, version: x.version, patch: { state: v } }); };
     const close = async () => { await state('resuelta'); toast('Resuelto. Queda en el historial.', { label: 'Deshacer', ms: 6000, run: () => state('abierta') }); };
@@ -377,7 +380,7 @@ async function slides() {
 // ---------- Acciones ----------
 const find = (t, id) => S[t].find(x => x.id === id);
 const A = {
-  back: () => history.length > 1 ? history.back() : (location.hash = '#/inicio'), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
+  back: () => volver.back(S), close: closeSheet, tab: b => { sessionStorage.setItem('tab', b.v); render(true); },
   photo: async b => { (await viewer()).open(b.t, b.id, +b.n, V.admin(), () => render(true)); },
   'add-photos': async b => { const l = await pick('image/*', true); if (!l.length) return; await (await viewer()).add(b.t, b.id, l); render(true); },
   copy: async b => { await navigator.clipboard.writeText(b.v); toast('Copiado.'); },
@@ -401,7 +404,7 @@ const A = {
     u.onerror = e => { if (!['canceled', 'interrupted'].includes(e.error)) toast('No hay una voz instalada para este idioma.'); }; speechSynthesis.cancel(); speechSynthesis.speak(u);
   },
   translate: () => { const t = $('#tr-text').value.trim(); if (!t) return $('#tr-text').focus(); window.open(`https://translate.google.com/?sl=es&tl=${$('#tr-to').value}&op=translate&text=${encodeURIComponent(t)}`, '_blank', 'noopener'); },
-  del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (b.t === 'places') location.hash = '#/explorar'; } },
+  del: async b => { if (await ask('¿Eliminar?', 'No se puede deshacer.', 'Eliminar')) { await A.drop(b); if (route().p[1] === b.id) volver.back(S); } },
   drop: async b => { done(await change({ op: 'delete', table: b.t, match: { id: b.id } })); render(true); },
   'new-event': () => F.event(), 'edit-event': b => F.event(find('events', b.id)), 'new-lodging': () => F.lodging(), 'edit-lodging': b => F.lodging(find('lodgings', b.id)), 'new-place': () => F.place(), 'edit-place': b => F.place(find('places', b.id)),
   'new-memory': b => { const e = b.event && find('events', b.event); F.memory(entry('recuerdo', e ? { event_id: e.id, city_id: e.city_id || null, day: e.day <= today() ? e.day : today() } : {})); }, 'new-expense': () => F.expense(), 'edit-expense': b => F.expense(find('expenses', b.id)), 'edit-doc': b => F.doc(find('documents', b.id)),
@@ -411,7 +414,7 @@ const A = {
     const l = find('lodgings', b.id), rest = choices(S).find(g => g.opts.includes(l))?.opts.filter(x => x !== l).map(x => x.name).join(' y '); if (!rest) return;
     if (await ask(`¿Te quedás con ${l.name}?`, `El itinerario pasa a mostrar solo ${l.name}. La reserva de ${rest} sigue activa: la cancelás vos, y la app te lo recuerda hasta que lo marques. Podés volver a decidir mientras no la canceles.`, 'Elegir')) await bed(l.id, 'elegir', 'Elegido. Ahora falta cancelar la otra reserva.');
   },
-  'bed-done': async b => { const l = find('lodgings', b.id); if (await ask(`¿Ya cancelaste ${l.name}?`, 'Marcalo solo si te llegó la confirmación de la cancelación. La app no cancela la reserva. La ficha queda guardada como cancelada.', 'Sí, ya está')) { await bed(l.id, 'cancelada', 'Listo. Queda guardada como cancelada.'); if (location.hash.startsWith('#/elegir/')) location.replace('#/ciudad/' + l.city_id); } },
+  'bed-done': async b => { const l = find('lodgings', b.id); if (await ask(`¿Ya cancelaste ${l.name}?`, 'Marcalo solo si te llegó la confirmación de la cancelación. La app no cancela la reserva. La ficha queda guardada como cancelada.', 'Sí, ya está')) { await bed(l.id, 'cancelada', 'Listo. Queda guardada como cancelada.'); if (location.hash.startsWith('#/elegir/')) volver.open('#/ciudad/' + l.city_id, true); } },
   'bed-undo': async b => { await bed(b.id, 'reabrir', 'Vuelven a estar las dos para elegir.'); },
   'new-mission': () => form('Nueva misión', [['title', 'Misión', 'text', true], ['hint', 'Pista'], ['city_id', 'Ciudad', 'select', cities()], ['secret', 'Secreta hasta llegar a la ciudad', 'check']], {}, o => save('missions', { ...o, scope: scopeOf(o.city_id), position: 100 })),
   'edit-budget': b => { const x = S.budgets.find(y => y.scope === b.v); form('Presupuesto inicial', [['initial', 'Importe', 'number', true], ['currency', 'Moneda', 'select', cur]], x || { currency: 'USD' }, async o => { await change(x ? { op: 'update', table: 'budgets', match: { scope: b.v }, patch: o } : { op: 'insert', table: 'budgets', row: { scope: b.v, ...o } }); render(true); }); },
@@ -436,12 +439,12 @@ const A = {
   },
   'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
-  download: async b => { prefs.set({ mantener: true }); const p = $('progress', main), dl = $('#dl'); b.disabled = true; dl.textContent = 'Descargando…'; try { const r = await store.downloadAll((n, t) => { p.max = t; p.value = n; dl.textContent = `Descargando: ${n} de ${t}.`; }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
+  download: async () => { prefs.set({ mantener: true }); const say = t => { const e = $('#dl'); if (e) e.textContent = t; }, go = $('[data-act=download]', main); $('progress', main)?.classList.add('busy'); if (go) go.disabled = true; say('Descargando…'); try { await store.learnSizes().catch(() => {}); const st = await store.offlineState(), r = await store.downloadAll((n, t, bytes) => { const p = $('#dl') && $('progress', main); if (p) { p.max = st.bytes || t; p.value = st.bytes ? bytes : n; } say(`Descargando: ${V.size(bytes)} de ${V.size(st.bytes, st.approx)}.`); }); toast(r.failed ? `Descarga incompleta: fallaron ${r.failed} de ${r.total}.` : 'Viaje descargado.'); } catch { toast('Se cortó la conexión. Lo descargado queda guardado.'); } render(true); },
   retry: async b => { await store.retry(+b.n); render(true); }, discard: async b => { await store.discard(+b.n); await store.sync(); render(true); },
   code: async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet(d.passenger || d.title, html`<div id="code"></div>`); el.classList.add('full', 'white'); el.addEventListener('close', () => el.classList.remove('full', 'white'), { once: true }); await (await import('./pdf.js')).crop(f, d.code_box, $('#code')); navigator.wakeLock?.request('screen').catch(() => {}); },
   'mark-code': async b => { const d = find('documents', b.id), f = await store.file(d.path), el = sheet('Marcá el código', html`<p class="dim">Tocá una esquina del código y después la opuesta.</p><div id="mark"></div>`); el.classList.add('full'); el.addEventListener('close', () => el.classList.remove('full'), { once: true }); const box = await (await import('./pdf.js')).mark(f, $('#mark')); closeSheet(); await save('documents', { code_box: box }, d); },
   'save-doc': async b => { const d = find('documents', b.id), f = await store.file(d.path), name = `${d.title}.${d.path.split('.').pop()}`, F1 = new File([f], name, { type: f.type }); if (navigator.canShare?.({ files: [F1] })) { try { await navigator.share({ files: [F1] }); } catch { /* cancelado */ } return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); },
-  install: async () => { if (!prompt) return; prompt.prompt(); await prompt.userChoice; prompt = null; render(true); }, 'welcome-done': () => { prefs.set({ bienvenida: 'lista' }); location.replace('#/inicio'); },
+  install: async () => { if (!prompt) return; prompt.prompt(); await prompt.userChoice; prompt = null; render(true); }, 'welcome-done': () => { prefs.set({ bienvenida: 'lista' }); volver.open('#/inicio', true); },
   'doc-kind': b => { const l = $('#doc-list'); l.dataset.tipo = b.v; document.querySelectorAll('[data-act=doc-kind]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === b.v))); searchDocs(); },
   'my-photo': async () => { const [f] = await pick('image/*'); if (f && await (await import('./perfil.js')).change(f)) { render(true); toast('Tu foto ya está.'); } },
   'my-photo-off': async () => { if (!await ask('¿Quitar tu foto?', 'Vuelven a aparecer tus iniciales.', 'Quitar')) return; await (await import('./perfil.js')).drop(); render(true); toast('Foto quitada.'); },
@@ -451,8 +454,8 @@ const A = {
 };
 let lastTap = {}; const running = new Set(), ONCE = ['mission', 'vote', 'task-done', 'task-open'];
 document.addEventListener('click', async e => {
-  const r = e.target.closest('a[data-replace]'); if (r) { e.preventDefault(); location.replace(r.hash); return; }
   const k = e.target.closest('a[data-cat]'); if (k) { e.preventDefault(); return pickCategory(k); }
+  const l = e.target.closest('a[href^="#/"]'); if (l && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); volver.open(l.hash); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const tap = b.dataset.act + (b.dataset.id || ''); if (running.has(tap) || (ONCE.includes(b.dataset.act) && tap === lastTap.k && e.timeStamp - lastTap.t < 400)) return; lastTap = { k: tap, t: e.timeStamp }; running.add(tap); // un doble toque cuenta una vez
   try { await A[b.dataset.act]?.({ ...b.dataset }); } catch (x) { toast(x instanceof Offline ? 'Necesitás conexión para hacer esto.' : x.message || 'Algo falló.'); } finally { running.delete(tap); }
@@ -472,12 +475,13 @@ $('#sheet').addEventListener('cancel', e => { e.preventDefault(); closeSheet(); 
 // ---------- Sesión ----------
 function gateOn(msg = '') { document.body.className = 'out'; main.replaceChildren(); gate.hidden = false; $('#status').textContent = msg; document.title = 'Acceso privado'; }
 function enter() { document.body.className = ''; gate.hidden = true; document.title = settings().title || 'Portal'; if (V.pays()) loadRates(); newCover().then(greet).catch(() => false).then(go => go || render()); }
-async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); await store.wipe(); gateOn(msg); } // la segunda vez, por si una sincronización en cola alcanzó a empezar
+async function leave(msg) { try { await Promise.race([pushOff(), new Promise(r => setTimeout(r, 2000))]); } catch { /* sin conexión */ } await store.wipe(); sessionStorage.clear(); localStorage.removeItem('avisos'); localStorage.removeItem('prefs'); await auth.logout(); await store.wipe(); volver.forget(); gateOn(msg); } // la segunda vez, por si una sincronización en cola alcanzó a empezar
 const denied = 'Tu cuenta todavía no tiene acceso habilitado.';
 /** Con “Mantener viaje descargado”, trae en silencio los archivos que falten. */
 let fetching = null;
 const keepDownloaded = () => fetching ||= (async () => {
   if (V.pays()) loadRates(); // para que Presupuesto funcione sin conexión aunque no se haya abierto antes
+  await store.learnSizes().catch(() => {}); // para decir cuánto falta también sin conexión
   const st = await store.offlineState(); if (prefs.get().mantener === undefined && st.total && st.have >= st.total * 0.8) prefs.set({ mantener: true }); // ya lo había descargado
   if (prefs.get().mantener && st.have < st.total && !navigator.connection?.saveData) await store.downloadAll();
 })().catch(() => {}).finally(() => { fetching = null; });

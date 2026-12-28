@@ -99,12 +99,27 @@ export async function file(path) {
 export async function fileUrl(path) { if (!urls.has(path)) urls.set(path, URL.createObjectURL(await file(path))); return urls.get(path); }
 /** Archivos de esta persona que ya están en el teléfono. */
 export const saved = async () => { const own = k(''); return new Set((await tx('blobs', 'readonly', s => s.getAllKeys())).filter(x => x.startsWith(own)).map(x => x.slice(own.length))); };
-export async function offlineState() { const have = new Set(await tx('blobs', 'readonly', s => s.getAllKeys())), all = paths(S); return { total: all.length, have: all.filter(p => have.has(k(p))).length }; }
+export async function offlineState() {
+  const got = await saved(), all = paths(S), size = await weights(all, got), have = all.filter(p => got.has(p)), sum = l => l.reduce((n, p) => n + size.of(p), 0);
+  return { total: all.length, have: have.length, bytes: sum(all), haveBytes: sum(have), docBytes: sum(all.filter(p => p.startsWith('docs/'))), approx: size.approx };
+}
+/** Cuánto pesa cada archivo permitido, según el depósito. No cambia: un archivo reemplazado lleva otro nombre. */
+export async function learnSizes() {
+  const known = await kv.get('pesos') || {}; if (paths(S).every(p => p in known)) return false;
+  const e0 = era, v = { ...Object.fromEntries(paths(S).map(p => [p, null])), ...await db.rpc('pesos', {}) }; still(e0); await kv.set('pesos', v); // null: ya se preguntó y no figura return JSON.stringify(v) !== JSON.stringify(known);
+}
+/** Lo que el depósito no informó se mide en el teléfono; si tampoco está bajado, se estima con el promedio y se avisa. */
+async function weights(all, got) {
+  const m = new Map(Object.entries(await kv.get('pesos') || {}).filter(([, n]) => n > 0)); for (const d of S.documents) if (d.path && d.size > 0 && !m.has(d.path)) m.set(d.path, d.size);
+  for (const p of all) if (!m.has(p) && got.has(p)) { const b = await tx('blobs', 'readonly', s => s.get(k(p))); if (b) m.set(p, b.size); }
+  const l = all.filter(p => m.has(p)).map(p => m.get(p)), mean = l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0;
+  return { of: p => m.get(p) ?? mean, approx: l.length < all.length };
+}
 /** Baja solo lo que falta. Los archivos ya guardados no se vuelven a pedir. */
 export async function downloadAll(progress = () => {}) {
-  const all = paths(S), e0 = era; let done = 0, failed = 0;
+  const all = paths(S), e0 = era, size = await weights(all, await saved()); let done = 0, failed = 0, bytes = 0;
   await navigator.storage?.persist?.();
-  for (const p of all) { try { await file(p); } catch (e) { if (e instanceof Offline) throw e; still(e0); failed++; } progress(++done, all.length); }
+  for (const p of all) { try { await file(p); bytes += size.of(p); } catch (e) { if (e instanceof Offline) throw e; still(e0); failed++; } progress(++done, all.length, bytes); }
   return { total: all.length, failed };
 }
 

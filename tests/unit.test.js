@@ -100,3 +100,18 @@ test('portada: los textos se leen sobre cualquier foto', () => {
   const bare = L.legible(plain(255), 64, 76, [[0.6, 0.28, 0.95, 0.4]]); assert.ok((lum(0.94) + 0.05) / (lum(1 - bare) + 0.05) >= 4.5); // donde no hay sombra fija
   assert.ok(L.legible(plain(120), 64, 76, zones) < white);
 });
+test('volver: cada pantalla sabe desde qué sección se entró', async () => {
+  const N = await import('../js/volver.js'), S = { events: [{ id: 'e1', city_id: 'uno' }], lodgings: [{ id: 'l1', city_id: 'uno' }], guides: [{ id: 'g1', body: { ciudad: 'uno' } }] };
+  /** Recorre pantallas como lo haría una persona y devuelve el camino final. */
+  const walk = (...l) => { let c = null, i = 0; for (const h of l) { const how = N.step(c, h).how; c = { h, i: how === 'push' && c ? ++i : i, up: N.path(c, h, S) }; } return c.up.map(x => x.h); };
+  assert.deepEqual(walk('#/mas', '#/mas/frases'), ['#/mas']);
+  assert.deepEqual(walk('#/docs', '#/doc/a', '#/doc/b', '#/doc/c'), ['#/docs']);
+  assert.deepEqual(walk('#/mas', '#/mas/presupuesto', '#/mas/presupuesto?tramo=solo', '#/mas/presupuesto'), ['#/mas']);
+  assert.deepEqual(walk('#/viaje', '#/ciudad/uno', '#/dia/uno/1', '#/dia/uno/2', '#/evento/e1'), ['#/viaje', '#/ciudad/uno', '#/dia/uno/2']);
+  assert.deepEqual(walk('#/viaje', '#/ciudad/uno', '#/evento/e1', '#/dia/uno/1', '#/evento/e1'), ['#/viaje', '#/ciudad/uno']); // sin vueltas en círculo
+  assert.deepEqual(walk('#/inicio', '#/evento/e1', '#/doc/a'), ['#/inicio', '#/evento/e1']); assert.deepEqual(walk('#/inicio', '#/pendientes', '#/pendientes?tipo=pago', '#/mas/presupuesto'), ['#/inicio', '#/pendientes?tipo=pago']);
+  assert.deepEqual(walk('#/mas', '#/mas/frases', '#/docs', '#/doc/a'), ['#/docs']);
+  const direct = h => N.above(h, S).map(x => x.h);
+  assert.deepEqual(direct('#/evento/e1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/idea/g1'), ['#/viaje', '#/ciudad/uno']); assert.deepEqual(direct('#/evento/borrado'), ['#/viaje']); assert.deepEqual(direct('#/doc/a'), ['#/docs']); assert.deepEqual(direct('#/mas/escena/x'), ['#/mas', '#/mas/admin']); assert.deepEqual(direct('#/mas'), []); assert.deepEqual(direct('#/pendientes'), ['#/inicio']);
+  assert.deepEqual(N.step({ h: '#/evento/e1', i: 2, up: [{ h: '#/viaje', i: 0 }, { h: '#/ciudad/uno', i: 1 }] }, '#/viaje'), { how: 'go', by: -2 });
+});
