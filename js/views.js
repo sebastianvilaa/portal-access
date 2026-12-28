@@ -38,8 +38,13 @@ const pagoTag = id => { const s = pago(id); return s ? html`<span class="pago-t 
 /** Qué significa cada ícono, solo con los que aparecen en esa lista. */
 const pagoKey = rows => { const l = Object.keys(PAGO).filter(k => rows.some(r => pago(r.e?.id || r.s.type === 'in' && !r.s.opts && r.s.l.id) === k)); return l.length ? html`<p class="pago-key">${l.map(s => html`<span class="pago-t ${s}">${icon(s)} ${PAGO[s]}</span>`)}</p>` : ''; };
 export const chip = s => html`<span class="chip ${s}">${LABEL[s] || s}</span>`;
+/** El mismo texto que llega al celular. */
+const saleAlert = t => {
+  const s = saleOf(t), v = t.venta, from = s?.espera && (v.desde || v.hasta && D.addDays(v.hasta, -30)), n = t.title.split(': ')[0]; // antes de la ventana es un recordatorio propio
+  return !s || s.espera && (!from || from > dayNow()) ? t.title : s.espera || s.cuando ? `Fijate si ya se puede ${v.accion || 'comprar'}: ${n}` : `${s.texto}: ${n}`;
+};
 /** Avisos ya vencidos: los recordatorios sueltos y los de pendientes que siguen abiertos. */
-export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: t.title, fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date() && !(r.by_user && r.by_user === me()?.user_id)).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
+export const alerts = () => [...S.reminders, ...S.tasks.filter(t => t.remind_at && t.state === 'abierta' && !t.on_site).map(t => ({ title: saleAlert(t), fires_at: t.remind_at, task: t.id }))].filter(r => new Date(r.fires_at) <= new Date() && !(r.by_user && r.by_user === me()?.user_id)).sort((a, b) => new Date(b.fires_at) - new Date(a.fires_at));
 const unread = () => alerts().some(r => r.fires_at > (localStorage.getItem('avisos') || ''));
 /** La foto de cada persona, o sus iniciales si no puso ninguna. */
 export const face = (m, cls = '') => html`<span class="avatar ${cls}">${m?.initials}${pic(m?.photo_path)}</span>`;
