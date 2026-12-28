@@ -1,4 +1,4 @@
-import { html, raw, icon } from './ui.js';
+import { html, raw, icon, prefs } from './ui.js';
 import * as D from './dates.js';
 import * as R from './resumen.js';
 import { S, me, settings } from './store.js';
@@ -19,7 +19,7 @@ export async function page(day, q, buscar) {
   const lug = R.lugares(l, day), falta = D.daysBetween(D.localDay(), day), clima = (ensayo ? lug.map(x => R.ejemplo(ensayo, x)) : falta >= -1 && falta <= 14 ? await Promise.all(lug.map(x => buscar(x).then(j => j && R.leer(j, x)))) : []).filter(Boolean);
   const r = R.resumen(data, day, { nombre: nombre(familia), clima });
   if (!r) return html`${head('RESUMEN')}<div class="pad">${empty('Ese día no es del viaje')}</div>`;
-  return html`${head(r.titulo.replace(/^Mañana(:|,| en)? ?/, '').toUpperCase() || 'MAÑANA', D.longDay(day).toUpperCase())}<div class="pad resumen">${ensayo ? prueba(r, day, ensayo, familia, l) : ''}
+  return html`${head(r.titulo.replace(/^Mañana(:|,| en)? ?/, '').toUpperCase() || 'MAÑANA', D.longDay(day).toUpperCase())}<div class="pad resumen">${ensayo ? prueba(r, day, ensayo, familia, l, await ultima()) : ''}
   ${r.guia?.body.resumen ? html`<p class="lead">${r.guia.body.resumen}</p>` : ''}
   ${r.salir ? html`<div class="salir"><strong>${r.salir.hora}</strong><span><b>${r.salir.estar ? `Conviene estar en ${r.salir.estar}` : 'Conviene salir del alojamiento'}</b><small>Para ${r.salir.e.title}${r.salir.aprox ? '. Viaje estimado por distancia' : ''}</small></span></div>` : ''}
   ${r.clima.map(c => html`<div class="tiempo">${icon(c.cielo)}<span><b>${c.name}${c.alLlegar ? ', al llegar' : ''}</b><small>${R.cielo(c)}</small></span></div>`)}${r.clima.length ? html`<p class="credit">${ensayo ? 'Clima de ejemplo, no es un pronóstico.' : html`Pronóstico: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>`}</p>` : ''}
@@ -33,9 +33,15 @@ export async function page(day, q, buscar) {
   ${r.llevar.length ? html`<h2 class="h">PARA LLEVAR</h2>${r.llevar.map(x => html`<${raw(x.href ? `a href="${x.href.replace(/[^\w#/?=-]/g, '')}"` : 'div')} class="line">${icon(x.icon)}<span><b>${x.texto}</b></span>${x.href ? icon('next') : ''}</${raw(x.href ? 'a' : 'div')}>`)}` : ''}
   ${r.guia && r.ciudad ? html`<a class="btn ghost wide" href="#/dia/${r.guia.body.ciudad}/${day}">Ver la guía del día</a>` : ''}</div>`;
 }
+const reloj = t => new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+/** Última prueba pedida desde este teléfono y si llegó. Nada, si este teléfono no recibe avisos. */
+export async function ultima() {
+  if (!('PushManager' in window && 'Notification' in window && 'caches' in window) || Notification.permission !== 'granted') return null;
+  const id = prefs.get().prueba, x = await (await (await caches.open('avisos')).match('prueba'))?.json(); return { id, llego: id && x?.id === id ? x.at : null };
+}
 const enlace = (day, clima, familia) => `#/resumen/${day}?ensayo=${clima}${familia ? '&vista=familia' : ''}`;
 /** Barra del ensayo: elegir el día, el tiempo y quién mira. */
-function prueba(r, day, clima, familia, data) {
+function prueba(r, day, clima, familia, data, u) {
   const all = R.dias(data), tz = data.cities.filter(c => c.arrives < day).at(-1)?.tz || settings().home_tz || D.HOME_TZ, at = R.cuando(data, day, settings().home_tz);
   const cerca = f => { const l = R.dias(R.mio(datos(f), nombre(f))); return l.includes(day) ? day : l.at(-1); }; // el viaje de la familia termina antes
   return html`<section class="ensayo"><h2 class="h">ENSAYO <small>solo lo ves vos</small></h2>
@@ -44,7 +50,8 @@ function prueba(r, day, clima, familia, data) {
   <div class="pills">${[[false, 'Como lo ves vos'], [true, 'Como lo ve la familia']].map(([f, t]) => html`<a href="${enlace(cerca(f), clima, f)}" aria-current="${String(f === familia)}">${t}</a>`)}</div>
   <div class="globo"><small>AVISO · ${D.longDay(D.localDay(tz, at))}, ${D.localTime(tz, at)}</small><b>${r.titulo}</b><p>${r.texto}</p></div>
   <div class="row"><button class="btn" data-act="noche-prueba" data-dia="${day}" data-clima="${clima}" data-vista="${familia ? 'familia' : ''}">${icon('bell')} Mandarme este aviso</button><button class="btn ghost" data-act="ensayar" data-dia="${day}">Ver Inicio ese día</button></div>
-  <p class="dim">El aviso de prueba te llega solo a vos. Al tocarlo se abre esto que sigue.</p></section>`;
+  <p class="dim">El aviso de prueba te llega solo a vos. Sale a los 10 segundos, para que puedas bloquear el teléfono. Al tocarlo se abre esto que sigue.</p>
+  ${u?.id ? html`<p class="dim" id="prueba-estado">${u.llego ? `La prueba de las ${reloj(u.id)} llegó a este teléfono a las ${reloj(u.llego)}. Si no la viste, está en el centro de notificaciones: el modo Sueño o No molestar la guarda sin sonar.` : Date.now() - u.id < 3e4 ? 'Prueba en camino…' : `La prueba de las ${reloj(u.id)} todavía no llegó a este teléfono. Tocá otra vez: se renueva la conexión y se manda de nuevo.`}</p><button class="btn ghost" data-act="prueba-local">Probar solo este teléfono</button>` : ''}</section>`;
 }
 /** Acceso desde Laboratorio. */
 export const acceso = () => { const l = dias(); return l.length ? html`<h2 class="h">RESUMEN DE LA NOCHE ANTERIOR</h2><p class="dim">Elegí un día del viaje y mirá qué aviso llegaría a las 22 de la noche anterior.</p><a class="btn ghost" href="${enlace(l[Math.min(6, l.length - 1)], 'sol')}">Ensayar el resumen</a>` : ''; };

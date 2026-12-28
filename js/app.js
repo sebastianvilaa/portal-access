@@ -270,6 +270,12 @@ async function keepPush() {
   const on = prefs.get().push; if (kept || on === false || !V.has('push') || !settings().vapid || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'granted') return; kept = true;
   try { const s = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() || (on && await subscribe()); if (s) { await register(s); if (!on) prefs.set({ push: true }); } } catch (e) { kept = false; throw e; }
 }
+/** Pide una suscripción nueva: la anterior puede seguir aceptada por el servicio y no llegar más al teléfono. */
+async function renewPush() {
+  const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); await s?.unsubscribe();
+  try { await register(await subscribe()); prefs.set({ push: true }); } catch { throw new Error('No se pudo renovar la conexión de los avisos. Activá las notificaciones en Más › Avisos y probá de nuevo.'); }
+  if (s) await db.remove('push_subscriptions', { endpoint: s.endpoint }).catch(() => {});
+}
 async function pushOff() {
   const s = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription(); if (!s) return;
   try { await db.remove('push_subscriptions', { endpoint: s.endpoint }); } finally { await s.unsubscribe(); }
@@ -478,7 +484,13 @@ const A = {
     try { for (let i = 0; i < 12; i++) { r = await backup({ accion: 'ahora' }); if (!r.sigue) break; b.textContent = `Faltan ${r.sigue}…`; } } finally { render(true); }
     toast(r.ok ? 'Respaldo completo.' : 'Ya se está copiando. Fijate en unos minutos.');
   },
-  'noche-prueba': async b => { const r = await call('/functions/v1/resumen', { method: 'POST', body: { dia: b.dia, clima: b.clima, vista: b.vista } }); if (r.error) throw new Error(r.error); toast('Aviso enviado. Tiene que llegar en unos segundos.'); },
+  'noche-prueba': async b => {
+    const antes = await noche.ultima(), id = Date.now(); if (antes && !antes.llego) await renewPush(); // la anterior no llegó, o es la primera
+    const r = await call('/functions/v1/resumen', { method: 'POST', body: { dia: b.dia, clima: b.clima, vista: b.vista, id } }); if (r.error) throw new Error(r.error);
+    prefs.set({ prueba: id }); render(true); toast('Sale en 10 segundos. Bloqueá el teléfono y esperá.');
+  },
+  // Sin internet de por medio: si esta tampoco se ve, son los ajustes del teléfono y no el envío.
+  'prueba-local': async () => { const r = await navigator.serviceWorker.ready; toast('Sale en 10 segundos. Bloqueá el teléfono y esperá.'); r.active.postMessage('prueba-local'); },
   ensayar: b => { sessionStorage.setItem('dia', b.dia); sessionStorage.removeItem('tab'); location.hash = '#/inicio'; }, 'ensayo-fin': () => { sessionStorage.removeItem('dia'); render(true); toast('Volviste a la fecha real.'); },
   'test-flights': async () => { const r = await call('/functions/v1/vuelos', { method: 'POST', body: {} }); if (r.error) throw new Error(r.error + '.'); await store.sync(); render(true); toast('El servicio de vuelos responde.'); },
   'copy-log': async () => { const l = await pendingLog(); await navigator.clipboard.writeText(l.map(c => `- ${c.at} · ${V.person(c.by_user)?.display_name || ''} · ${c.tbl} · ${c.action} · ${(c.after || c.before).title || (c.after || c.before).name || (c.after || c.before).concept} · ${V.diff(c)}`).join('\n')); toast('Resumen copiado.'); },
@@ -576,6 +588,8 @@ async function checkUpdate() {
   if (worker.waiting) activate(); else toast(worker.installing ? 'Bajando la versión nueva…' : `Tenés la última versión: ${VERSION}.`);
 }
 let resumed = born;
+const enEnsayo = () => { if (!document.hidden && /^#\/resumen\/.*ensayo=/.test(location.hash) && !busy()) render(true); }; // al volver, muestra si el aviso de prueba llegó
+document.addEventListener('visibilitychange', enEnsayo); navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'aviso-prueba') enEnsayo(); });
 document.addEventListener('visibilitychange', () => { if (!worker) return; if (document.hidden) { if (!busy()) activate(); } else { resumed = Date.now(); newVersion(); worker.update().catch(() => {}); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { type: 'module' }).then(r => {
   worker = r; newVersion();

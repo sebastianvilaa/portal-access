@@ -4,7 +4,7 @@ import * as R from '../../../js/resumen.js';
 const cors = { 'Access-Control-Allow-Origin': 'https://sebastianvilaa.github.io', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type', 'Access-Control-Allow-Methods': 'POST' };
 const PACIENCIA = 9 * 6e4; // si el clima no responde, se insiste en la corrida siguiente; después, el resumen sale igual
 
-export async function handle(req, { url, service, anon, push, fetch: go = fetch, now = () => new Date() }) {
+export async function handle(req, { url, service, anon, push, fetch: go = fetch, now = () => new Date(), luego = p => p, pausa = 1e4 }) {
   const reply = (body, status = 200) => Response.json(body, { status, headers: cors });
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const rpc = async (f, body = {}, own) => {
@@ -17,7 +17,7 @@ export async function handle(req, { url, service, anon, push, fetch: go = fetch,
   const mandar = async (telefonos, aviso) => {
     let n = 0;
     for (const t of telefonos) try { await push.sendNotification(t, JSON.stringify(aviso), { TTL: 2 * 3600, urgency: 'high' }); n++; }
-    catch (e) { if ([404, 410].includes(e.statusCode)) await rpc('push_drop', { p_endpoint: t.endpoint }); }
+    catch (e) { console.error(`aviso: ${e.statusCode ?? e.message} ${new URL(t.endpoint).host}`); if ([404, 410].includes(e.statusCode)) await rpc('push_drop', { p_endpoint: t.endpoint }); }
     return n;
   };
   try {
@@ -43,8 +43,10 @@ export async function handle(req, { url, service, anon, push, fetch: go = fetch,
     const familia = d.vista === 'familia', data = familia ? a.familia : a.todo, nombre = familia ? '' : p.nombre, tipo = R.EJEMPLOS[d.clima] ? d.clima : 'sol';
     const r = R.resumen(data, String(d.dia), { nombre, clima: R.lugares(R.mio(data, nombre), String(d.dia)).map(l => R.ejemplo(tipo, l)).filter(Boolean) }); if (!r) return reply({ error: 'Ese día no es del viaje.' });
     push.setVapidDetails('https://sebastianvilaa.github.io/portal-access/', a.vapid.publicKey, a.vapid.privateKey);
-    const n = await mandar(p.telefonos, { title: `Ensayo · ${r.titulo}`, body: `${r.texto} (Clima de ejemplo)`, url: `./#/resumen/${r.day}?ensayo=${tipo}${familia ? '&vista=familia' : ''}`, tag: 'resumen-ensayo' });
-    return reply(n ? { ok: true, telefonos: n } : { error: 'No se pudo entregar el aviso. Volvé a activar las notificaciones en este teléfono.' });
+    // Sale unos segundos después, para dar tiempo a bloquear el teléfono. Cada prueba lleva su etiqueta: iOS no vuelve a sonar cuando una reemplaza a otra.
+    const id = Number(d.id) || now().getTime(), aviso = { title: `Ensayo · ${r.titulo}`, body: `${r.texto} (Clima de ejemplo)`, url: `./#/resumen/${r.day}?ensayo=${tipo}${familia ? '&vista=familia' : ''}`, tag: `ensayo-${id}`, prueba: id };
+    luego(new Promise(f => setTimeout(f, pausa)).then(() => mandar(p.telefonos, aviso)).then(n => console.log(`ensayo: ${n} de ${p.telefonos.length}`)).catch(e => console.error(e.message)));
+    return reply({ ok: true, telefonos: p.telefonos.length });
   } catch (e) { console.error(e.message); return reply({ error: 'El servicio no responde. Probá de nuevo.' }, 502); }
 }
 /** Control interno: qué diría cada día y a qué hora, sin mandar nada. Con una fecha cercana, prueba también el servicio del clima. */

@@ -760,13 +760,30 @@ test('ensayo en Laboratorio: elegir día y tiempo, aviso propio, e Inicio y puer
   const p = await open('admin'); await p.waitForSelector('#main .cover'); await go(p, '#/mas/admin'); await p.click('text=Ensayar el resumen'); await p.waitForSelector('.ensayo');
   await p.selectOption('[data-ensayo]', '2040-03-03'); await p.waitForFunction(() => /2040-03-03/.test(location.hash)); await p.click('text=Con lluvia'); await p.waitForTimeout(400); let t = await text(p);
   assert.match(t, /AVISO · viernes, 2 de marzo, 22:00/i); assert.match(t, /10:30 Paseo guiado/); assert.match(t, /Clima de ejemplo/); assert.deepEqual(await p.evaluate(problems), []); await p.screenshot({ path: shots + '/resumen-ensayo.png', fullPage: true });
-  await p.click('[data-act=noche-prueba]'); await p.waitForSelector('#toast:not([hidden])'); assert.deepEqual(ensayos.at(-1), { dia: '2040-03-03', clima: 'lluvia', vista: '' });
+  await p.click('[data-act=noche-prueba]'); await p.waitForSelector('#toast:not([hidden])'); { const { id, ...x } = ensayos.at(-1); assert.ok(id); assert.deepEqual(x, { dia: '2040-03-03', clima: 'lluvia', vista: '' }); }
   await p.selectOption('[data-ensayo]', '2040-03-09'); await p.waitForTimeout(300); assert.match(await text(p), /Caminata sola/); await p.click('text=Como lo ve la familia'); await p.waitForTimeout(400); assert.match(p.url(), /2040-03-08/); assert.doesNotMatch(await text(p), /Caminata/);
   await go(p, '#/resumen/2040-03-02?ensayo=sol'); await p.click('[data-act=ensayar]'); await p.waitForSelector('.modo'); await p.click('[data-campo=puerta]'); await p.fill('#dato', 'B24'); await p.click('#sheet .btn.wide'); await p.waitForTimeout(200);
   assert.match(await p.innerText('#toast'), /Ensayo: se cargaría B24/); assert.equal((await pool.query('select 1 from vistos')).rowCount, 0); assert.deepEqual(await p.evaluate(problems), []); await p.screenshot({ path: shots + '/resumen-inicio.png' });
   await p.click('[data-act=ensayo-fin]'); await p.waitForSelector('#main .cover'); assert.equal(await p.locator('.modo').count(), 0); assert.deepEqual(p.errs, []); await p.context().close();
 });
 
+test('aviso de prueba: renueva la suscripción, y dice si llegó al teléfono', async () => {
+  await pool.query(`update settings set data = data || '{"vapid":"QUJD"}'`); const p = await open('admin'); await p.waitForSelector('#main .cover'); await p.context().grantPermissions(['notifications']); await p.addInitScript(() => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); let n = 0; const una = k => ({ endpoint: `https://t/prueba-${k}`, toJSON: () => ({ endpoint: `https://t/prueba-${k}`, keys: { p256dh: 'k', auth: 'k' } }), unsubscribe: async () => { actual = null; return true; } }); let actual = una(0);
+    PushManager.prototype.getSubscription = async () => actual; PushManager.prototype.subscribe = async () => actual = una(++n);
+  });
+  await pool.query(`insert into push_subscriptions(endpoint,user_id,p256dh,auth) values('https://t/prueba-0',$1,'k','k') on conflict do nothing`, [ids.admin]);
+  await p.reload(); await p.waitForSelector('#main .cover'); await p.evaluate(() => navigator.serviceWorker.ready); await go(p, '#/resumen/2040-03-03?ensayo=sol'); await p.waitForSelector('.ensayo'); assert.equal(await p.locator('#prueba-estado').count(), 0);
+  await p.click('[data-act=noche-prueba]'); await p.waitForSelector('#prueba-estado'); assert.match(await p.innerText('#prueba-estado'), /en camino/);
+  assert.deepEqual((await pool.query(`select endpoint from push_subscriptions where endpoint like '%prueba-%'`)).rows.map(x => x.endpoint), ['https://t/prueba-1']);
+  const c = await p.context().newCDPSession(p); let reg; c.on('ServiceWorker.workerRegistrationUpdated', e => { reg = e.registrations[0]?.registrationId ?? reg; }); await c.send('ServiceWorker.enable'); for (let i = 0; i < 50 && !reg; i++) await p.waitForTimeout(100);
+  await p.context().serviceWorkers()[0].evaluate(() => { self.registration.showNotification = async (t, o) => { self.vistos = [t, o]; }; }); // sin pantalla, el navegador no deja mostrarlas
+  await c.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.url()).origin, registrationId: reg, data: JSON.stringify({ title: 'Ensayo', body: 'x', tag: 'ensayo', prueba: ensayos.at(-1).id }) });
+  await p.waitForFunction(() => /llegó a este teléfono/.test(document.querySelector('#prueba-estado')?.innerText)); assert.deepEqual(await p.evaluate(problems), []);
+  await p.click('[data-act=prueba-local]'); for (let i = 0; i < 120 && !/Prueba de este/.test(await p.context().serviceWorkers()[0].evaluate(() => self.vistos[0])); i++) await p.waitForTimeout(100); assert.match(await p.context().serviceWorkers()[0].evaluate(() => self.vistos[0]), /Prueba de este teléfono/);
+  await p.click('[data-act=noche-prueba]'); await p.waitForFunction(() => /en camino/.test(document.querySelector('#prueba-estado')?.innerText)); assert.equal((await pool.query(`select 1 from push_subscriptions where endpoint = 'https://t/prueba-1'`)).rowCount, 1, 'si la anterior llegó, no se renueva');
+  await pool.query(`delete from push_subscriptions where endpoint like '%prueba-%'`); await pool.query(`update settings set data = data - 'vapid'`); assert.deepEqual(p.errs, []); await p.context().close();
+});
 test('algo salió mal: del vuelo a los pasos y los teléfonos, sin conexión y sin nada del tramo individual', async () => {
   const V = '20000000-0000-4000-8000-000000000001', p = await open('family', '2040-03-02T14:00:00Z', { reducedMotion: 'reduce' }); await p.waitForSelector('#main .pad'); await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector('#main .pad'); await p.context().setOffline(true); await p.reload(); await p.waitForFunction(() => document.body.classList.contains('off') && document.querySelector('#main .pad'));
   await go(p, '#/mas'); assert.ok(await p.evaluate(() => document.querySelector('.sos').compareDocumentPosition(document.querySelector('.widgets')) & 4)); await p.click('.sos'); await p.waitForFunction(() => /ALGO SALIÓ MAL/.test(document.querySelector('#main').innerText)); let t = await text(p), all = t;
