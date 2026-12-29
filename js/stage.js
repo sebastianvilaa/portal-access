@@ -1,4 +1,4 @@
-import { db, Offline } from './api.js';
+import { auth, db, Offline } from './api.js';
 import { kv, file, fileUrl } from './store.js';
 import { html, $, icon } from './ui.js';
 import { funcion, medios } from './actos.js';
@@ -6,19 +6,78 @@ import { mando } from './mando.js';
 // Presentación a pantalla completa. El guion, las fotos y la música están en la base y solo los lee quien administra. Si el guion viene por actos, lo reproduce actos.js.
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+// La ficha liviana permite pintar la pantalla antes de descargar los medios.
+// Los bloques se leen con la misma sesión y las mismas políticas que el guion.
+const cacheKey = id => 'pack:' + id;
+async function packageInfo(id, owner) {
+  const key = 'info:' + id;
+  try {
+    const [r] = await db.list('stage', 'select=id,data:data->meta&id=eq.' + encodeURIComponent(id));
+    if (!r?.data?.pack || auth.user?.id !== owner) return null;
+    await kv.set(key, r).catch(() => {});
+    return r;
+  } catch (e) {
+    if (!(e instanceof Offline) || auth.user?.id !== owner) throw e;
+    return kv.get(key);
+  }
+}
+async function download(r, owner, avance) {
+  const { pack, revision } = r.data;
+  if (!(Number.isInteger(pack) && pack > 0 && pack <= 64)) throw new Error('Ficha inválida');
+  const k = cacheKey(r.id), cached = await kv.get(k).catch(() => null);
+  const guard = () => { if (auth.user?.id !== owner || serial !== version) throw new Error('Carga cancelada'); };
+  const version = serial;
+  if (cached?.revision === revision && cached.parts?.length === pack) {
+    guard(); avance(pack, pack); return JSON.parse(cached.parts.join(''));
+  }
+  const parts = []; let next = 0, done = 0;
+  async function worker() {
+    while (next < pack) {
+      guard();
+      const i = next++;
+      const [row] = await db.list('stage', 'select=piece:data->>p' + i + ',rev:data->meta->>revision&id=eq.' + encodeURIComponent(r.id));
+      guard();
+      if (!row?.piece || row.rev !== revision) throw new Error('Contenido incompleto');
+      parts[i] = row.piece; avance(++done, pack);
+    }
+  }
+  await Promise.all(Array.from({length: 4}, worker));
+  guard();
+  const model = JSON.parse(parts.join(''));
+  await kv.set(k, {revision, parts}).catch(() => {});
+  return model;
+}
 export async function load(id) {
+  if (id?.startsWith('lienzo-')) return packageInfo(id, auth.user?.id);
   try { const [r] = await db.list('stage', `select=id,data&id=eq.${encodeURIComponent(id)}`); if (r) await kv.set('stage', r); return r || null; }
   catch (e) { if (!(e instanceof Offline)) throw e; const r = await kv.get('stage'); return r?.id === id ? r : null; }
 }
 export const intro = r => html`<div class="pad"><p>${r.data.nota}</p><p id="stage-ready" class="dim" role="status">Preparando fotos y música…</p>
   <button class="btn wide" data-act="stage-wait" disabled>Esperar el código</button><button class="btn ghost wide" data-act="stage-now" disabled>Ver ahora, sin código</button>
   <button class="btn ghost wide" data-act="stage-sound" disabled>Probar el sonido</button>
-  <p class="dim">${r.data.actos ? 'Avanza sola. Tocá la pantalla o mové el mouse para ver los controles: pausar, seguir, retroceder, avanzar y salir. Con teclado: espacio pausa y sigue, las flechas cambian de escena y Escape sale.' : 'Tocá la pantalla, la barra espaciadora o las flechas para pasar. Con P se pausa y con Escape se sale.'} Antes de empezar, probá el sonido y subí el volumen con los botones del teléfono.</p>${r.data.creditos ? html`<details class="fold"><summary>Créditos de las fotos</summary><p class="dim">${r.data.creditos.join(' / ')}. Wikimedia Commons.</p></details>` : ''}</div>`;
+  <p class="dim">${r.data.pack ? 'Tocá la pantalla o mové el mouse para ver los controles. Espacio o P pausa y sigue. Las flechas saltan 5 segundos, 1 a 4 eligen el acto, R reinicia y Escape sale.' : r.data.actos ? 'Avanza sola. Tocá la pantalla o mové el mouse para ver los controles: pausar, seguir, retroceder, avanzar y salir. Con teclado: espacio pausa y sigue, las flechas cambian de escena y Escape sale.' : 'Tocá la pantalla, la barra espaciadora o las flechas para pasar. Con P se pausa y con Escape se sale.'} Antes de empezar, probá el sonido y subí el volumen con los botones del teléfono.</p>${r.data.creditos ? html`<details class="fold"><summary>Créditos de las fotos</summary><p class="dim">${r.data.creditos.join(' / ')}. Wikimedia Commons.</p></details>` : ''}</div>`;
 
-let ready = null;
+let ready = null, serial = 0;
+export function release() {
+  serial++; ready = null;
+  if (trial) { trial.close().catch(() => {}); trial = null; session('auto'); }
+}
+export const credits = () => ready?.engine?.credits;
 /** Deja fotos y música listas en memoria, para que nada dependa de la conexión durante la función. */
 export async function prepare(r, avance = () => {}) {
-  if (ready && !ready.bad && JSON.stringify(ready.r) === JSON.stringify(r)) return 0;
+  const version = ++serial, owner = auth.user?.id;
+  if (ready && ready.owner === owner && !ready.bad && JSON.stringify(ready.r) === JSON.stringify(r)) return 0;
+  ready = null;
+  if (r.data.pack) {
+    try {
+      const [{ preparar }, model] = await Promise.all([import('./lienzo.js'), download(r, owner, avance)]);
+      if (version !== serial || auth.user?.id !== owner) return 1;
+      const engine = await preparar(model);
+      if (version !== serial || auth.user?.id !== owner) return 1;
+      ready = { owner, r, engine, tunes: { main: engine.track }, img: new Map(), bad: 0 };
+      return 0;
+    } catch { return 1; }
+  }
   const acts = r.data.actos, paths = acts ? medios(r.data) : [...new Set(r.data.escenas.flatMap(s => s.fotos || []).map(f => f.path || f))], img = new Map(), tunes = {}; let bad = 0, hechos = 0;
   const musica = async (n, path) => { tunes[n] = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await (await file(path)).arrayBuffer()); };
   const tareas = [
@@ -28,7 +87,8 @@ export async function prepare(r, avance = () => {}) {
   ], total = tareas.length;
   const turno = async () => { for (let t; (t = tareas.shift());) { try { await t(); } catch { bad++; } avance(++hechos, total); } };
   await Promise.all(Array.from({ length: 8 }, turno)); // De a ocho: lo que tarda es la espera de cada pedido, no el peso.
-  ready = { r, img, tunes, bad }; return bad;
+  if (version !== serial || auth.user?.id !== owner) return 1;
+  ready = { owner, r, img, tunes, bad }; return bad;
 }
 // En el iPhone, el sonido web se calla con el interruptor de silencio salvo que la página se declare como reproductor.
 const session = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch { /* navegador sin esa opción */ } };
@@ -41,7 +101,8 @@ export function sound() {
 }
 /** Muestra la presentación. Con `coded` espera la señal del código impreso. */
 export async function play(coded) {
-  const { r, img, tunes } = ready, scenes = r.data.escenas || [], box = document.createElement('section'); box.id = 'stage'; box.tabIndex = -1; box.setAttribute('aria-label', 'Presentación'); document.body.append(box); box.focus();
+  if (!ready || ready.owner !== auth.user?.id) return;
+  const { r, img, tunes, engine } = ready, scenes = r.data.escenas || [], box = document.createElement('section'); box.id = 'stage'; box.tabIndex = -1; box.setAttribute('aria-label', 'Presentación'); document.body.append(box); box.focus();
   if (trial) { trial.close(); trial = null; } session('playback'); const ctx = new AudioContext(); ctx.resume(); let lock = null, src = null, n = -1, timer = 0, left = 0, since = 0, paused = false, over = false, begun = false, blobs = [], show2 = null, ctl = null; box.classList.toggle('costado', !!r.data.horizontal);
   box.requestFullscreen?.({ navigationUI: 'hide' }).then(() => r.data.horizontal && screen.orientation?.lock?.('landscape')).catch(() => {}); navigator.wakeLock?.request('screen').then(l => { lock = l; if (over) l.release(); }).catch(() => {});
   const tune = name => { if (src) { const [s, g] = src; g.gain.setTargetAtTime(0, ctx.currentTime, 0.5); s.stop(ctx.currentTime + 3); src = null; } if (!tunes[name]) return; const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = tunes[name]; s.loop = !!r.data.musica[name].loop; s.connect(g).connect(ctx.destination); s.start(); src = [s, g]; };
@@ -58,9 +119,14 @@ export async function play(coded) {
   }
   const go = d => { if (!begun) return; if (show2) { show2.ir(d); return ctl.ver(); } if (paused) pause(); show(Math.max(0, n + d)); };
   function pause() { if (!begun) return; paused = !paused; box.classList.toggle('paused', paused); if (show2) { show2.pausa(paused); return ctl.ver(); } if (paused) { clearTimeout(timer); if (left) left = Math.max(200, left - (performance.now() - since)); ctx.suspend(); } else { ctx.resume(); if (left) arm(left); } }
-  const start = () => { if (begun || over) return; begun = true; if (!r.data.actos) return show(0); box.replaceChildren(); show2 = funcion({ box, ctx, data: r.data, tunes, url: p => img.get(p) }); show2.empezar(); ctl = mando(box, show2, { go, pause, close, paused: () => paused }); };
+  const start = () => { if (begun || over) return; begun = true; if (!engine && !r.data.actos) return show(0); box.replaceChildren(); show2 = engine ? engine.abrir(box, ctx) : funcion({ box, ctx, data: r.data, tunes, url: p => img.get(p) }); show2.empezar(); ctl = mando(box, show2, { go, pause, close, paused: () => paused }); };
   const seguir = () => { if (!paused && show2.donde().espera) { show2.ir(1); return true; } };
-  const keys = e => { const k = e.key; if (show2 && [' ', 'Enter'].includes(k)) { if (!seguir()) pause(); } else if ([' ', 'ArrowRight', 'PageDown', 'Enter'].includes(k)) go(1); else if (['ArrowLeft', 'PageUp'].includes(k)) go(-1); else if (k === 'p' || k === 'P') pause(); else if (k === 'Escape') close(); else return; e.preventDefault(); };
+  const keys = e => { const k = e.key;
+    if (engine && show2 && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-4rR]$/.test(k)) {
+      e.preventDefault(); show2.acto(Number(k) ? Number(k)-1 : 0);
+      if (paused) pause(); else ctl.ver(); return;
+    }
+    if (show2 && [' ', 'Enter'].includes(k)) { if (!seguir()) pause(); } else if ([' ', 'ArrowRight', 'PageDown', 'Enter'].includes(k)) go(1); else if (['ArrowLeft', 'PageUp'].includes(k)) go(-1); else if (k === 'p' || k === 'P') pause(); else if (k === 'Escape') close(); else return; e.preventDefault(); };
   const full = () => { if (!document.fullscreenElement) close(); };
   const tapada = () => { if (document.hidden && show2 && !paused) pause(); };
   let armed = false;
