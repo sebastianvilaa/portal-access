@@ -8,13 +8,14 @@ import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:z
 import { huella } from '../supabase/functions/respaldo/manejar.js';
 const VIEJA = 'https://arbzbofcidjbadjoyrfp.supabase.co', { env } = process, [, , orden, carpeta, elegido] = process.argv;
 const md5 = b => createHash('md5').update(b).digest('hex'), dentro = p => { const f = path.resolve(carpeta, './' + p); if (!f.startsWith(path.resolve(carpeta) + path.sep)) throw Error('Ruta fuera de la carpeta: ' + p); return f; };
+const todo = s => [...s.archivos, ...s.bloques ?? []]; // bloques: partes pesadas de las presentaciones, desde el formato 2
 const ruta = f => f.copia ?? '/archivos/' + f.name, cuenta = o => Object.values(o).reduce((n, l) => n + l.length, 0);
 
 async function descargar() {
   const pedir = async body => { const r = await fetch(`${env.RESPALDO_URL ?? VIEJA}/functions/v1/respaldo`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-respaldo-llave': env.RESPALDO_LLAVE }, body: JSON.stringify(body) }); if (!r.ok) throw Error(`El servicio respondió ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
   for (let vuelta = 1; vuelta <= 3; vuelta++) {
     const crudo = await pedir({}), s = JSON.parse(crudo); let nuevos = 0, fue = false;
-    const cola = [...s.archivos]; await Promise.all(Array.from({ length: 8 }, async () => {
+    const cola = todo(s); await Promise.all(Array.from({ length: 8 }, async () => {
       for (let f; !fue && (f = cola.shift());) {
         const a = dentro(ruta(f)); if (fs.existsSync(a) && fs.statSync(a).size === f.size && md5(fs.readFileSync(a)) === f.etag.replace(/"/g, '')) continue;
         const b = await pedir({ archivo: f.name }).catch(() => null); if (!b) { fue = true; break; } fs.mkdirSync(path.dirname(a), { recursive: true }); fs.writeFileSync(a, b); nuevos++;
@@ -29,7 +30,7 @@ async function descargar() {
 async function verificar() {
   const todos = fs.readdirSync(dentro('datos'), { recursive: true }).map(String).filter(x => x.endsWith('.json.gz')).sort((a, b) => path.basename(a) < path.basename(b) ? -1 : 1);
   const usar = elegido ? path.resolve(elegido) : dentro('datos/' + todos.at(-1)), crudo = zlib.gunzipSync(fs.readFileSync(usar)).toString(), s = JSON.parse(crudo), mal = [];
-  for (const f of s.archivos) {
+  for (const f of todo(s)) {
     const a = dentro(ruta(f)); if (!fs.existsSync(a)) { mal.push(`falta ${f.name}`); continue; }
     const b = fs.readFileSync(a); if (b.length !== f.size) mal.push(`tamaño ${f.name}`); else if (md5(b) !== f.etag.replace(/"/g, '') || f.hash && await huella(b) !== f.hash) mal.push(`contenido ${f.name}`);
   }
@@ -61,6 +62,7 @@ async function restaurar() {
       await db.query(`delete from ${t}`); await db.query(`insert into ${t}(${cols}) overriding system value select ${cols} from jsonb_populate_recordset(null::${t}, (select d->'tablas'->'${t}' from respaldo_crudo))`);
       const { rows } = await db.query(`select attname from pg_attribute where attrelid=$1::regclass and attidentity<>''`, [t]); for (const { attname: c } of rows) await db.query(`select setval(pg_get_serial_sequence('${t}','${c}'), coalesce((select max(${c}) from ${t}),0)+1, false)`);
     }
+    for (const f of s.bloques ?? []) await db.query('update public.stage set data = data || jsonb_build_object($2::text, $3::text) where id = $1', [f.id, f.clave, fs.readFileSync(dentro(ruta(f)), 'utf8')]);
     await db.query('commit');
     for (const f of s.archivos) {
       const b = fs.readFileSync(dentro(ruta(f)));
@@ -71,6 +73,7 @@ async function restaurar() {
     const r = await uno(`with a as (select $1::jsonb d), b as (select public.respaldo_datos() d) select
       (select json_agg(k) from a, jsonb_object_keys(a.d->'tablas') k where (select coalesce(jsonb_agg(x order by x),'[]') from jsonb_array_elements(a.d->'tablas'->k) x) is distinct from (select coalesce(jsonb_agg(x order by x),'[]') from b, jsonb_array_elements(b.d->'tablas'->k) x)) tablas,
       (select json_agg(x->>'name') from a, jsonb_array_elements(a.d->'archivos') x where not exists (select 1 from b, jsonb_array_elements(b.d->'archivos') y where y->>'name'=x->>'name' and y->>'size'=x->>'size' and y->>'etag'=x->>'etag')) archivos,
+      (select json_agg(x->>'name') from a, jsonb_array_elements(a.d->'bloques') x where not exists (select 1 from b, jsonb_array_elements(b.d->'bloques') y where y->>'name'=x->>'name' and y->>'etag'=x->>'etag')) bloques,
       (select json_agg(p||'.'||k) from a, b, unnest(array['funciones','reglas','tablas']) p, jsonb_object_keys((a.d->'estructura'->p)||(b.d->'estructura'->p)) k where k <> 'public.rls_auto_enable()' and a.d->'estructura'->p->k is distinct from b.d->'estructura'->p->k) permisos,
       (select a.d->'estructura'->'disparadores' = b.d->'estructura'->'disparadores' from a, b) disparadores,
       (select jsonb_array_length(a.d->'cuentas') = jsonb_array_length(b.d->'cuentas') from a, b) cuentas`, [crudo]);
