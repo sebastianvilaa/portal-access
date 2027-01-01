@@ -45,7 +45,7 @@ test('nadie más que quien administra puede verlo, conectarlo ni dispararlo', as
   for (const f of ['respaldo_datos()', 'respaldo_clave_app()']) await assert.rejects(as(ids.admin, `select public.${f}`), { code: '42501' });
   for (const h of [{ authorization: ids.family }, { 'x-cron-secret': 'malo' }, { 'x-respaldo-llave': 'mala' }, {}]) assert.equal((await ask(h, { accion: 'ahora' })).status, 403);
   await config(`llave_hash = encode(sha256('buena'),'hex'), llave_hasta = now() - interval '1 minute'`); assert.equal((await ask({ 'x-respaldo-llave': 'buena' })).status, 403); // vencida
-  await config(`llave_hasta = now() + interval '1 minute'`); assert.equal((await ask({ 'x-respaldo-llave': 'buena' })).body.formato, 1);
+  await config(`llave_hasta = now() + interval '1 minute'`); assert.equal((await ask({ 'x-respaldo-llave': 'buena' })).body.formato, 2);
 });
 test('conexión: código incorrecto, permisos faltantes y alta correcta', async () => {
   const h = { authorization: ids.admin }; assert.equal(await due(), false); assert.match((await ask(h, { accion: 'conectar', app_key: 'no!' })).body.error, /App key/);
@@ -72,8 +72,15 @@ test('repone lo que falte en Dropbox e informa los errores', async () => {
   await config(`ultimo_intento = now() - interval '2 hours'`); assert.equal(await due(), true); assert.equal((await cron()).ok, true); assert.equal((await state()).error, null);
   await config(`ocupado_hasta = now() + interval '1 minute'`); assert.deepEqual(await cron(), { ocupado: true }); await config('ocupado_hasta = null');
 });
+test('lo pesado de una presentación va aparte, una sola vez, y no entra en la foto', async () => {
+  const p0 = 'ñ"\\' + 'x'.repeat(3e5), cambia = v => pool.query(`insert into stage(id,data) values('v',$1) on conflict (id) do update set data=excluded.data`, [{ titulo: 'Prueba', p0: v, p1: 'corta' }]);
+  await cambia(p0); const r = await cron(); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.nuevos, 1); assert.equal(nube.get('/archivos/_stage/v/p0').toString(), p0);
+  const foto = (await pool.query('select respaldo_datos() d')).rows[0].d; assert.deepEqual(foto.tablas['public.stage'].find(x => x.id === 'v').data, { titulo: 'Prueba', p1: 'corta' }); assert.equal(foto.bloques.length, 1);
+  assert.equal((await cron()).nuevos, 0); await cambia(p0 + 'y'); assert.equal((await cron()).nuevos, 1); assert.equal(nube.get('/archivos/_stage/v/p0').toString(), p0); // la versión anterior se conserva
+  await assert.rejects(as(ids.admin, `select public.respaldo_bloque('_stage/v/p0')`), { code: '42501' });
+});
 test('avisa una sola vez, y solo a quien administra, si pasan tres días sin respaldo', async () => {
-  const n = async () => (await pool.query(`select count(*)::int n from reminders where title like 'El respaldo%' and scope = 'solo'`)).rows[0].n, control = () => pool.query('select private.respaldo_control()');
+  const n = async () => (await pool.query(`select count(*)::int n from reminders where title = 'Copia de seguridad frenada' and body like '%no se perdió nada%avisale a Claude%' and scope = 'solo'`)).rows[0].n, control = () => pool.query('select private.respaldo_control()');
   await control(); assert.equal(await n(), 0); await config(`ultimo_ok = now() - interval '4 days'`); await control(); await control(); assert.equal(await n(), 1); assert.equal((await cron()).ok, true);
 });
 test('restauración en una base vacía: datos, archivos, cuentas y permisos iguales', async () => {
@@ -85,7 +92,7 @@ test('restauración en una base vacía: datos, archivos, cuentas y permisos igua
   for (const m of fs.readdirSync(path.join(root, 'supabase/migrations')).sort()) if (!m.endsWith('_cron.sql')) await sql(path.join(root, 'supabase/migrations', m));
   assert.match(await cli('restaurar', { DESTINO_DB: url }), /Restauración comprobada/); await assert.rejects(cli('restaurar', { DESTINO_DB: url }), /ya tiene un viaje/);
   await assert.rejects(cli('restaurar', { DESTINO_DB: 'postgres://x@db.arbzbofcidjbadjoyrfp.supabase.co/postgres' }), /base en uso/);
-  const c = new pg.Client({ connectionString: url }); await c.connect(); // la restaurada sigue numerando y protegiendo
+  const c = new pg.Client({ connectionString: url }); await c.connect(); assert.equal((await c.query(`select md5(data::text) m from stage where id='v'`)).rows[0].m, (await pool.query(`select md5(data::text) m from stage where id='v'`)).rows[0].m); // la restaurada sigue numerando y protegiendo
   await c.query(`insert into change_log(tbl,row_id,action) values('x','x','x')`); await c.query('begin; set local role authenticated'); await c.query(`select set_config('request.jwt.claim.sub',$1,true)`, [ids.family]);
   assert.equal((await c.query('select count(*)::int n from expenses')).rows[0].n, 0); assert.ok((await c.query('select count(*)::int n from events')).rows[0].n > 0); await c.query('rollback'); await c.end();
 });

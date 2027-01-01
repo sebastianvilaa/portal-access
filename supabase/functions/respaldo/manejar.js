@@ -8,7 +8,7 @@ const MINE = 90e3, BYTES = 40e6; // lo que entra cómodo en una corrida; el rest
 const LEEME = `Respaldo automático de la app Europa 2027.
 
 datos/    una foto completa de la base por cada respaldo (JSON comprimido).
-archivos/ documentos, fotos y recuerdos, con la misma ruta que en la app. Lo que se borra en la app acá se conserva.
+archivos/ documentos, fotos y recuerdos, con la misma ruta que en la app; en _stage, las presentaciones por partes. Lo que se borra en la app acá se conserva.
 codigo/   el código publicado en cada versión.
 
 No muevas ni borres nada de esta carpeta. Cómo recuperar: Central.md, sección "Respaldo y recuperación".
@@ -35,7 +35,9 @@ export async function handle(req, { url, service, anon, fetch: go = fetch }) {
     if (!r.ok) throw new Fallo(`La base no respondió (${f}, ${r.status}).`); return r;
   };
   const rpc = async (...a) => { const t = await (await call(...a)).text(); return t ? JSON.parse(t) : null; };
-  const file = name => go(`${url}/storage/v1/object/authenticated/trip/${name.split('/').map(encodeURIComponent).join('/')}`, { headers: { apikey: service, Authorization: `Bearer ${service}` } });
+  // Las partes pesadas de las presentaciones están en la base y se copian como un archivo más.
+  const bloque = async name => { const t = await rpc('respaldo_bloque', { p_name: name }); return new Response(t, { status: t == null ? 404 : 200 }); };
+  const file = name => name.startsWith('_stage/') ? bloque(name) : go(`${url}/storage/v1/object/authenticated/trip/${name.split('/').map(encodeURIComponent).join('/')}`, { headers: { apikey: service, Authorization: `Bearer ${service}` } });
   try {
     const d = await req.json().catch(() => ({})) ?? {}, cron = req.headers.get('x-cron-secret'), llave = req.headers.get('x-respaldo-llave');
     if (llave) {
@@ -92,7 +94,7 @@ async function copiar(rpc, call, file, go) {
     while (page) { for (const e of page.entries) if (e['.tag'] === 'file') there.set(e.path_lower, e.content_hash); page = page.has_more ? await box(go, tok, 'files/list_folder/continue', { cursor: page.cursor }) : null; }
     const bad = Object.entries(await rpc('respaldo_copias')).filter(([k, h]) => there.get(k.toLowerCase()) !== h).map(x => x[0]);
     if (bad.length) { await rpc('respaldo_rehacer', { p_copias: bad }); return await end({ parcial: true }, { sigue: bad.length }); }
-    const text = await (await call('respaldo_datos')).text(), s = JSON.parse(text), miss = s.archivos.filter(f => !f.copia).length;
+    const text = await (await call('respaldo_datos')).text(), s = JSON.parse(text), miss = [...s.archivos, ...s.bloques].filter(f => !f.copia).length;
     if (miss) return await end({ parcial: true }, { sigue: miss }); // entró un archivo recién: se copia y se saca otra foto
     const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
     const path = `/datos/${s.en.slice(0, 4)}/europa2027-${s.en.slice(0, 16).replace(':', '')}Z.json.gz`; await put(path, gz);
